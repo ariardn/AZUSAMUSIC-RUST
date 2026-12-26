@@ -1,0 +1,35 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p azusa-spotify -p azusa-ytm
+
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: android-actions/setup-android@v3
+      - name: Install NDK
+        run: sdkmanager "ndk;27.2.12479018"
+      - name: Install cargo-apk2
+        run: cargo install cargo-apk2 --locked
+      - name: Build APK (debug)
+        env:
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
+        run: cargo apk2 build -p azusa-app --target aarch64-linux-android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: azusa-music-debug-apk
+          path: target/debug/apk/*.apk
+          if-no-files-found: error
