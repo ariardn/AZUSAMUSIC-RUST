@@ -507,15 +507,23 @@ public class MainActivity extends Activity {
     }
 
     private void startGoogleLogin(final TextView errorBox) {
+        // Verifier lama tidak boleh mengikat callback berikutnya.
+        store.codeVerifier = "";
+        store.save();
         Core.callAsync("authGoogleUrl", new JSONObject(), new Core.Callback() {
             @Override public void onOk(JSONObject data) {
                 String url = data.optString("url");
+                if (url.isEmpty() || data.optString("codeVerifier").isEmpty()) {
+                    showError(errorBox, I18n.t("error"));
+                    return;
+                }
                 store.codeVerifier = data.optString("codeVerifier");
                 store.save();
-                if (url.isEmpty()) { showError(errorBox, I18n.t("error")); return; }
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
                 } catch (Exception e) {
+                    store.codeVerifier = "";
+                    store.save();
                     showError(errorBox, I18n.t("no_browser"));
                 }
             }
@@ -523,91 +531,87 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** Deep link azusa://auth-callback?code=... atau fragment access_token. */
+    /**
+     * Deep link callback login Google. Hanya azusa://auth-callback?code=...
+     * (PKCE) dari login yang dimulai perangkat ini yang diterima; token
+     * mentah access_token/refresh_token di query/fragment ditolak total
+     * (login CSRF). Keputusan validasi ada di Rust
+     * (authCallbackDecision, ter-unit-test); di sini hanya fakta URI.
+     * Return false = abaikan, pemanggil menjalankan gate() seperti biasa
+     * dan sesi yang ada tidak diubah.
+     */
     private boolean handleAuthIntent(Intent intent) {
         if (intent == null || intent.getData() == null) return false;
         Uri uri = intent.getData();
         if (!"azusa".equals(uri.getScheme())) return false;
+        String fragment = uri.getFragment() == null ? "" : uri.getFragment();
         String code = uri.getQueryParameter("code");
-        String fragment = uri.getFragment();
-        if (code != null && !code.isEmpty()) {
-            showLoadingScreen();
-            JSONObject payload = new JSONObject();
-            try {
-                payload.put("code", code);
-                payload.put("codeVerifier", store.codeVerifier);
-            } catch (Exception ignored) {}
-            Core.callAsync("authGoogleExchange", payload, new Core.Callback() {
-                @Override public void onOk(JSONObject data) {
-                    store.codeVerifier = "";
-                    onSession(data);
-                }
-                @Override public void onError(String err) { showLogin(false, friendlyAuthError(err)); }
-            });
-            return true;
-        }
-        // Token bisa datang sebagai fragment (deep link langsung) atau
-        // query (halaman app-callback.html meneruskan fragment jadi query
-        // di URL intent). Terima dua-duanya.
-        String queryAccess = uri.getQueryParameter("access_token");
-        if ((fragment != null && fragment.contains("access_token="))
-                || (queryAccess != null && !queryAccess.isEmpty())) {
-            Map<String, String> params = new HashMap<String, String>();
-            if (queryAccess != null) {
-                params.put("access_token", queryAccess);
-                String qr = uri.getQueryParameter("refresh_token");
-                if (qr != null) params.put("refresh_token", qr);
-                String qe = uri.getQueryParameter("expires_at");
-                if (qe != null) params.put("expires_at", qe);
-            }
-            if (fragment != null) {
-                for (String pair : fragment.split("&")) {
-                    int eq = pair.indexOf('=');
-                    if (eq > 0) params.put(Uri.decode(pair.substring(0, eq)),
-                            Uri.decode(pair.substring(eq + 1)));
-                }
-            }
-            final String access = params.get("access_token");
-            if (access == null || access.isEmpty()) return false;
-            showLoadingScreen();
-            JSONObject payload = new JSONObject();
-            try { payload.put("accessToken", access); } catch (Exception ignored) {}
-            Core.callAsync("authUser", payload, new Core.Callback() {
-                @Override public void onOk(JSONObject data) {
-                    JSONObject session = new JSONObject();
-                    try {
-                        session.put("accessToken", access);
-                        session.put("refreshToken", params.get("refresh_token") == null
-                                ? "" : params.get("refresh_token"));
-                        long exp = 0;
-                        try { exp = Long.parseLong(params.get("expires_at")); } catch (Exception ignored2) {}
-                        session.put("expiresAt", exp);
-                        JSONObject user = data.optJSONObject("user");
-                        if (user == null) user = data;
-                        session.put("user", user);
-                    } catch (Exception ignored) {}
-                    JSONObject wrap = new JSONObject();
-                    try { wrap.put("session", session); } catch (Exception ignored) {}
-                    onSession(wrap);
-                }
-                @Override public void onError(String err) { showLogin(false, friendlyAuthError(err)); }
-            });
-            return true;
-        }
         String errDesc = uri.getQueryParameter("error_description");
-        if ((errDesc == null || errDesc.isEmpty()) && fragment != null) {
-            for (String pair : fragment.split("&")) {
-                int eq = pair.indexOf('=');
-                if (eq > 0 && "error_description".equals(Uri.decode(pair.substring(0, eq)))) {
-                    errDesc = Uri.decode(pair.substring(eq + 1));
-                }
-            }
+        if (errDesc == null || errDesc.isEmpty()) {
+            errDesc = fragmentParam(fragment, "error_description");
         }
-        if (errDesc != null && !errDesc.isEmpty()) {
+        boolean rawToken = uri.getQueryParameter("access_token") != null
+                || uri.getQueryParameter("refresh_token") != null
+                || fragmentParam(fragment, "access_token") != null
+                || fragmentParam(fragment, "refresh_token") != null;
+        String decision = "ignore";
+        try {
+            JSONObject facts = new JSONObject();
+            facts.put("scheme", uri.getScheme());
+            facts.put("host", uri.getHost() == null ? "" : uri.getHost());
+            facts.put("hasCode", code != null && !code.isEmpty());
+            facts.put("rawToken", rawToken);
+            facts.put("hasError", errDesc != null && !errDesc.isEmpty());
+            facts.put("verifierPending",
+                    store.codeVerifier != null && !store.codeVerifier.isEmpty());
+            facts.put("hasSession", !store.accessToken().isEmpty());
+            // Panggilan native sinkron murni (tanpa network): aman di main thread.
+            JSONObject envelope = new JSONObject(
+                    Core.nativeCall("authCallbackDecision", facts.toString()));
+            if (envelope.optBoolean("ok", false)) {
+                decision = envelope.optJSONObject("data") == null ? "ignore"
+                        : envelope.optJSONObject("data").optString("decision", "ignore");
+            }
+        } catch (Exception ignored) {
+            decision = "ignore"; // gagal validasi = tolak (fail closed)
+        }
+        if ("error".equals(decision)) {
+            store.codeVerifier = "";
+            store.save();
             showLogin(false, errDesc);
             return true;
         }
-        return false;
+        if (!"exchange".equals(decision)) return false;
+        // Sekali pakai: verifier dibersihkan SEBELUM exchange, jadi gagal
+        // pun callback yang sama tidak bisa diputar ulang.
+        final String verifier = store.codeVerifier;
+        store.codeVerifier = "";
+        store.save();
+        showLoadingScreen();
+        JSONObject payload = new JSONObject();
+        try {
+            payload.put("code", code);
+            payload.put("codeVerifier", verifier);
+        } catch (Exception ignored) {}
+        Core.callAsync("authGoogleExchange", payload, new Core.Callback() {
+            @Override public void onOk(JSONObject data) { onSession(data); }
+            @Override public void onError(String err) {
+                showLogin(false, friendlyAuthError(err));
+            }
+        });
+        return true;
+    }
+
+    /** Nilai parameter fragment "a=1&b=2", atau null bila tidak ada. */
+    private static String fragmentParam(String fragment, String key) {
+        if (fragment == null || fragment.isEmpty()) return null;
+        for (String pair : fragment.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0 && key.equals(Uri.decode(pair.substring(0, eq)))) {
+                return Uri.decode(pair.substring(eq + 1));
+            }
+        }
+        return null;
     }
 
     private void logout() {
@@ -621,6 +625,7 @@ public class MainActivity extends Activity {
             });
         }
         try { player.stop(); } catch (Exception ignored) {}
+        store.codeVerifier = "";
         store.session = null;
         store.cacheOwner = "";
         store.clearLibraryCache();

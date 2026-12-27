@@ -116,6 +116,17 @@ pub fn request(
     body: Option<&Value>,
     timeout_secs: u64,
 ) -> Result<Resp, String> {
+    request_inner(method, url, headers, body, timeout_secs, true)
+}
+
+fn request_inner(
+    method: &str,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: Option<&Value>,
+    timeout_secs: u64,
+    follow_redirects: bool,
+) -> Result<Resp, String> {
     let agent = agent();
     let timeout = Some(Duration::from_secs(timeout_secs));
     let result = match method {
@@ -127,6 +138,9 @@ pub fn request(
             }
             .config()
             .timeout_global(timeout)
+            // max_redirects(0): respons 3xx dikembalikan apa adanya,
+            // pemanggil yang memvalidasi host memutuskan (lihat get_no_redirect).
+            .max_redirects(if follow_redirects { 5 } else { 0 })
             .build();
             for (k, v) in headers {
                 req = req.header(*k, *v);
@@ -170,6 +184,17 @@ pub fn request(
 
 pub fn get(url: &str, headers: &[(&str, &str)], timeout_secs: u64) -> Result<Resp, String> {
     request("GET", url, headers, None, timeout_secs)
+}
+
+/// GET yang TIDAK mengikuti redirect: untuk URL yang host-nya sudah
+/// divalidasi allowlist (progress converter), redirect tidak boleh
+/// membawa request ke host lain di luar allowlist.
+pub fn get_no_redirect(
+    url: &str,
+    headers: &[(&str, &str)],
+    timeout_secs: u64,
+) -> Result<Resp, String> {
+    request_inner("GET", url, headers, None, timeout_secs, false)
 }
 
 pub fn post_json(

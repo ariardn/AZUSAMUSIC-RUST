@@ -2182,7 +2182,9 @@ pub fn download_progress(payload: &Value) -> Result<Value, String> {
     if !https || !no_userinfo || !host_ok {
         return Err("progress url tidak valid".into());
     }
-    let resp = http::get(purl, &[("User-Agent", DL_UA)], 15)?;
+    // Tanpa redirect: host progress sudah divalidasi allowlist di atas,
+    // redirect tidak boleh membawanya ke host lain (audit R10).
+    let resp = http::get_no_redirect(purl, &[("User-Agent", DL_UA)], 15)?;
     if !resp.ok() {
         return Err(format!(
             "permintaan progress converter gagal ({})",
@@ -2192,23 +2194,54 @@ pub fn download_progress(payload: &Value) -> Result<Value, String> {
     let d = resp
         .json()
         .map_err(|_| "converter mengembalikan progress non-JSON".to_string())?;
-    let progress = d
-        .get("progress")
-        .and_then(|v| v.as_f64())
+    Ok(parse_download_progress(&d))
+}
+
+/// Angka converter bisa datang sebagai number ATAU string
+/// ("progress":"1000", "success":"1" — bentuk nyata loader.to saat ini;
+/// parser lama yang hanya menerima number membuat done tidak pernah
+/// true dan unduhan polling sampai timeout). Terima dua-duanya.
+fn json_number(v: Option<&Value>) -> Option<f64> {
+    match v {
+        Some(Value::Number(n)) => n.as_f64(),
+        Some(Value::String(s)) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+fn json_truthy(v: Option<&Value>) -> bool {
+    match v {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => matches!(s.trim(), "1" | "true" | "True" | "TRUE"),
+        other => json_number(other) == Some(1.0),
+    }
+}
+
+fn json_falsy(v: Option<&Value>) -> bool {
+    // Hanya false eksplisit yang berarti gagal: success 0/"0" bisa berarti
+    // "belum selesai" selama konversi berjalan, bukan kegagalan.
+    match v {
+        Some(Value::Bool(b)) => !*b,
+        Some(Value::String(s)) => matches!(s.trim(), "false" | "False" | "FALSE"),
+        _ => false,
+    }
+}
+
+/// Bentuk respons progress converter -> {progress, done, failed, url, text}.
+/// Murni supaya bisa di-unit-test dengan fixture bentuk nyata.
+fn parse_download_progress(d: &Value) -> Value {
+    let progress = json_number(d.get("progress"))
         .unwrap_or(0.0)
         .clamp(0.0, 1000.0);
     let url = d
         .get("download_url")
         .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
+        .filter(|s| s.starts_with("https://") && s.len() <= 4096)
         .map(|s| s.to_string());
-    let success = d.get("success");
-    let done = (success.and_then(|v| v.as_i64()) == Some(1)
-        || success.and_then(|v| v.as_bool()) == Some(true))
-        && url.is_some();
+    let done = json_truthy(d.get("success")) && url.is_some();
     let failed = !done
         && (progress >= 1000.0
-            || success.and_then(|v| v.as_bool()) == Some(false)
+            || json_falsy(d.get("success"))
             || d.get("error").is_some_and(|v| !v.is_null())
             || d.get("status").and_then(|v| v.as_str()) == Some("error"));
     let text = d
@@ -2217,18 +2250,48 @@ pub fn download_progress(payload: &Value) -> Result<Value, String> {
         .or_else(|| d.get("error"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    Ok(json!({
+    json!({
         "progress": progress,
         "done": done,
         "failed": failed,
         "url": url,
         "text": text,
-    }))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_progress_string_fields_finish() {
+        // Bentuk nyata loader.to (2026-12-27): progress/success string.
+        let d = json!({"progress":"1000","success":"1","text":"Finished",
+            "download_url":"https://travis40.savenow.to/api/v2/download/x"});
+        let r = parse_download_progress(&d);
+        assert_eq!(r["done"], true);
+        assert_eq!(r["failed"], false);
+        assert_eq!(r["progress"], 1000.0);
+        // Bentuk number lama tetap jalan.
+        let d = json!({"progress":1000,"success":1,
+            "download_url":"https://x.savenow.to/f.mp3"});
+        assert_eq!(parse_download_progress(&d)["done"], true);
+        // Sedang jalan: belum done, belum failed.
+        let d = json!({"progress":"450","success":"0","text":"Converting"});
+        let r = parse_download_progress(&d);
+        assert_eq!(r["done"], false);
+        assert_eq!(r["failed"], false);
+        assert_eq!(r["progress"], 450.0);
+        // Selesai tanpa URL = gagal, bukan polling selamanya.
+        let d = json!({"progress":"1000","success":"1"});
+        assert_eq!(parse_download_progress(&d)["failed"], true);
+        // URL non-https tidak diteruskan ke DownloadManager.
+        let d = json!({"progress":"1000","success":"1",
+            "download_url":"http://evil.example/f.mp3"});
+        let r = parse_download_progress(&d);
+        assert_eq!(r["done"], false);
+        assert!(r["url"].is_null());
+    }
 
     #[test]
     fn pick_audio_format_prefers_itag140_and_skips_cipher() {

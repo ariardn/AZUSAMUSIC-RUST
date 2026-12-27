@@ -272,9 +272,38 @@ pub fn auth_google_url() -> Result<Value, String> {
     Ok(json!({ "url": url, "codeVerifier": verifier }))
 }
 
+/// Keputusan callback deep link azusa:// (login CSRF, audit R2).
+/// Murni tanpa network supaya bisa di-unit-test; Java hanya meneruskan
+/// fakta URI + keadaan lokal, lalu bertindak sesuai "decision":
+/// - "exchange": hanya azusa://auth-callback?code=... dengan verifier
+///   PKCE pending dari login yang dimulai perangkat ini, tanpa sesi aktif.
+/// - "error": callback error pada flow pending yang sama (ditampilkan).
+/// - "ignore": sisanya, termasuk token mentah access_token/refresh_token
+///   di query/fragment, host lain, code tanpa verifier pending, dan
+///   callback apa pun saat sesi sudah aktif. Sesi tidak diubah.
+pub fn auth_callback_decision(payload: &Value) -> Value {
+    let flag = |k: &str| payload.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+    let scheme = payload.get("scheme").and_then(|v| v.as_str()).unwrap_or("");
+    let host = payload.get("host").and_then(|v| v.as_str()).unwrap_or("");
+    let pending = flag("verifierPending");
+    let decision = if scheme != "azusa" || host != "auth-callback" || flag("rawToken") || flag("hasSession") || !pending {
+        "ignore"
+    } else if flag("hasCode") {
+        "exchange"
+    } else if flag("hasError") {
+        "error"
+    } else {
+        "ignore"
+    };
+    json!({ "decision": decision })
+}
+
 pub fn auth_google_exchange(payload: &Value) -> Result<Value, String> {
     let code = req_str(payload, "code")?;
     let verifier = req_str(payload, "codeVerifier")?;
+    if code.trim().is_empty() || verifier.trim().is_empty() {
+        return Err("parameter tidak valid: code/codeVerifier".into());
+    }
     token_grant(
         "pkce",
         json!({ "auth_code": code, "code_verifier": verifier }),
@@ -363,6 +392,34 @@ mod tests {
             pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         );
+    }
+
+    #[test]
+    fn auth_callback_rejects_raw_tokens_and_unbound_callbacks() {
+        let base = json!({"scheme":"azusa","host":"auth-callback","hasCode":true,
+            "rawToken":false,"hasError":false,"verifierPending":true,"hasSession":false});
+        assert_eq!(auth_callback_decision(&base)["decision"], "exchange");
+        // Token mentah (login CSRF) ditolak walau ada code + verifier.
+        let mut p = base.clone(); p["rawToken"] = json!(true);
+        assert_eq!(auth_callback_decision(&p)["decision"], "ignore");
+        // Host lain / skema lain.
+        let mut p = base.clone(); p["host"] = json!("evil");
+        assert_eq!(auth_callback_decision(&p)["decision"], "ignore");
+        let mut p = base.clone(); p["scheme"] = json!("https");
+        assert_eq!(auth_callback_decision(&p)["decision"], "ignore");
+        // Code tanpa login pending (verifier kosong/basi sudah dibersihkan).
+        let mut p = base.clone(); p["verifierPending"] = json!(false);
+        assert_eq!(auth_callback_decision(&p)["decision"], "ignore");
+        // Sudah login: callback tidak boleh mengganti sesi.
+        let mut p = base.clone(); p["hasSession"] = json!(true);
+        assert_eq!(auth_callback_decision(&p)["decision"], "ignore");
+        // Error hanya ditampilkan pada flow pending tanpa sesi.
+        let mut p = base.clone(); p["hasCode"] = json!(false); p["hasError"] = json!(true);
+        assert_eq!(auth_callback_decision(&p)["decision"], "error");
+        p["verifierPending"] = json!(false);
+        assert_eq!(auth_callback_decision(&p)["decision"], "ignore");
+        // Exchange tanpa verifier ditolak sebelum network.
+        assert!(auth_google_exchange(&json!({"code":"x","codeVerifier":""})).is_err());
     }
 
     #[test]

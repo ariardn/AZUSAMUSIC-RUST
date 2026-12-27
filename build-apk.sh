@@ -15,8 +15,8 @@ BT="$SDK/build-tools/${BUILD_TOOLS_VERSION:-35.0.0}"
 ANDROID_JAR="$SDK/platforms/android-${ANDROID_PLATFORM:-35}/android.jar"
 BUILD="build-apk"
 SO="target/aarch64-linux-android/release/libazusa_core.so"
-VERSION_CODE="${VERSION_CODE:-10}"
-VERSION_NAME="${VERSION_NAME:-1.0.9}"
+VERSION_CODE="${VERSION_CODE:-11}"
+VERSION_NAME="${VERSION_NAME:-1.0.10}"
 APK_OUT="${APK_OUT:-dist/azusa-music-rust-v$VERSION_NAME.apk}"
 KEYSTORE="${AZUSA_KEYSTORE:-debug.keystore}"
 KEY_ALIAS="${AZUSA_KEY_ALIAS:-azusa-debug}"
@@ -96,6 +96,13 @@ cp "$SO" "$BUILD/pkg/lib/arm64-v8a/libazusa_core.so"
 echo "==> [6/8] zipalign -P 16 (halaman 16 KB)"
 "$BT/zipalign" -f -P 16 4 "$BUILD/with-dex.apk" "$BUILD/aligned.apk"
 
+if [ "${UNSIGNED:-0}" = "1" ]; then
+    # CI job build: hasilkan APK unsigned (sudah zipalign). Signing
+    # dilakukan job terpisah yang tidak menjalankan kode dependency,
+    # supaya keystore produksi tidak pernah ada di runner build.
+    cp "$BUILD/aligned.apk" "$APK_OUT"
+    echo "==> [7/8] UNSIGNED=1: lewati signing (APK unsigned untuk job signing)"
+else
 echo "==> [7/8] apksigner (keystore debug lokal)"
 # PENTING: debug.keystore yang sama wajib dipakai untuk semua update.
 # Sertifikat beda pada package yang sama = install gagal di HP pengguna.
@@ -126,6 +133,7 @@ fi
     --key-pass "pass:$KEY_PASS" \
     --out "$APK_OUT" \
     "$BUILD/aligned.apk"
+fi
 
 echo "==> [8/8] verifikasi"
 BADGING="$("$BT/aapt2" dump badging "$APK_OUT")"
@@ -163,6 +171,12 @@ echo "font Figtree 400-900 + OFL.txt di APK: OK"
     || { echo "ERROR: zipalign -c -P 16 gagal" >&2; exit 1; }
 echo "zipalign -c -P 16: OK"
 
+if [ "${UNSIGNED:-0}" = "1" ]; then
+    if "$BT/apksigner" verify "$APK_OUT" >/dev/null 2>&1; then
+        echo "ERROR: APK UNSIGNED ternyata bertanda tangan" >&2; exit 1
+    fi
+    echo "APK unsigned terkonfirmasi (belum ditandatangani): OK"
+else
 SIGN_VERIFY="$("$BT/apksigner" verify --verbose "$APK_OUT")" \
     || { echo "ERROR: apksigner verify gagal" >&2; exit 1; }
 echo "$SIGN_VERIFY"
@@ -175,6 +189,7 @@ echo "$SIGN_VERIFY" | grep -q "Verified using v3 scheme (APK Signature Scheme v3
 "$BT/apksigner" verify --verbose --min-sdk-version 21 "$APK_OUT" | grep -q "Verified using v1 scheme (JAR signing): true" \
     || { echo "ERROR: tanda tangan v1 tidak valid" >&2; exit 1; }
 echo "tanda tangan v1+v2+v3: OK"
+fi
 
 NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)}}"
 LLVM_BIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"

@@ -31,6 +31,29 @@ fn main() {
         }
         return;
     }
+    // "download <videoId>": alur converter seperti aplikasi
+    // (downloadStart -> poll downloadProgress), URL akhir hanya host-nya.
+    if args.first().map(|a| a.as_str()) == Some("download") {
+        let video_id = args.get(1).expect("videoId");
+        let start = call("downloadStart", &json!({ "videoId": video_id })).expect("downloadStart");
+        println!("downloadStart: title={:?}", start["title"].as_str().unwrap_or("?"));
+        let purl = start["progressUrl"].as_str().expect("progressUrl").to_string();
+        for i in 0..40 {
+            let r = call("downloadProgress", &json!({ "progressUrl": purl }))
+                .expect("downloadProgress");
+            println!("poll {i}: progress={} done={} failed={} text={:?}",
+                r["progress"], r["done"], r["failed"], r["text"].as_str().unwrap_or(""));
+            if r["done"].as_bool() == Some(true) {
+                let url = r["url"].as_str().unwrap_or("");
+                let host = url.split('/').nth(2).unwrap_or("?");
+                println!("download_url valid: https host={host} len={}", url.len());
+                return;
+            }
+            if r["failed"].as_bool() == Some(true) { panic!("converter gagal"); }
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        }
+        panic!("timeout polling converter");
+    }
     if let Some(video_id) = args.first() {
         print_stream(video_id);
         return;
