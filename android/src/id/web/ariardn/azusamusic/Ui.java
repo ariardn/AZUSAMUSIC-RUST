@@ -27,28 +27,93 @@ import java.util.concurrent.Executors;
 
 /** Tema, helper view, ikon vektor programmatic, dan pemuat cover async. */
 public final class Ui {
+    // ===== Token CSS web (styles.css :root + html[data-theme="light"]) =====
+    // px CSS -> dp Android 1:1. Nama token sama dengan variabel CSS-nya.
+    public static final int SP1 = 4, SP2 = 8, SP3 = 12, SP4 = 16, SP5 = 24;
+    public static final int RADIUS = 8;       // --radius
+    public static final int RADIUS_LG = 12;   // --radius-lg
+    public static final int RADIUS_SM = 6;    // --radius-sm
+    public static final int TOUCH = 44;       // --touch
+    public static final int NAVM_H = 64;      // --navm-h
+    public static final int PLAYER_H = 64;    // --player-h (mobile <=860px)
+    public static final int DANGER = 0xFFE13300; // --danger
+    public static final int ON_ACCENT = 0xFF000000; // --on-accent
+
     // Palet aktif (diisi apply()).
-    public static int BG, MAIN, CARD, ELEVATED, TEXT, MUTED, BORDER, ACCENT;
+    public static int BG, MAIN, CARD, CARD_HOVER, ELEVATED, TEXT, MUTED, SUBDUED, BORDER;
+    public static int ACCENT;       // --accent-bright
+    public static int ACCENT_BASE;  // --accent
+    public static int HOVER, HOVER_STRONG; // --hover / --hover-strong
+    public static int PLAY_BG, PLAY_FG;    // --play-bg / --play-fg
+    public static int CHIP_ON_BG, CHIP_ON_FG;
+    public static int BAR_BG, BAR_FILL;    // --bar-bg / --bar-fill
+    public static int LYRIC_DIM, LYRIC_PAST, LYRIC_NOW;
     public static boolean dark = true;
+    // --accent-bright per data-accent; hijau terang memakai #1db954 (light) / #1ed760 (dark)
     public static final int[] ACCENTS = {
             0xFF1ED760, 0xFFA78BFA, 0xFFF472B6, 0xFF60A5FA, 0xFFFB923C, 0xFFF87171};
+    // --accent per data-accent
+    public static final int[] ACCENT_BASES = {
+            0xFF1DB954, 0xFF8B5CF6, 0xFFEC4899, 0xFF3B82F6, 0xFFF97316, 0xFFEF4444};
     public static final String[] ACCENT_NAMES = {"green", "purple", "pink", "blue", "orange", "red"};
 
     public static void apply(String theme, String accent) {
         dark = !"light".equals(theme);
         if (dark) {
-            BG = 0xFF000000; MAIN = 0xFF121212; CARD = 0xFF181818; ELEVATED = 0xFF242424;
-            TEXT = 0xFFFFFFFF; MUTED = 0xFFB3B3B3; BORDER = 0xFF2A2A2A;
+            BG = 0xFF000000; MAIN = 0xFF121212; CARD = 0xFF181818; CARD_HOVER = 0xFF282828;
+            ELEVATED = 0xFF242424; TEXT = 0xFFFFFFFF; MUTED = 0xFFB3B3B3; SUBDUED = 0xFF8F8F8F;
+            BORDER = 0xFF2A2A2A;
+            HOVER = 0x14FFFFFF;        // hsla(0,0%,100%,.08)
+            HOVER_STRONG = 0x24FFFFFF; // hsla(0,0%,100%,.14)
+            PLAY_BG = 0xFFFFFFFF; PLAY_FG = 0xFF000000;
+            CHIP_ON_BG = 0xFFFFFFFF; CHIP_ON_FG = 0xFF000000;
+            BAR_BG = 0x47FFFFFF;       // hsla(0,0%,100%,.28)
+            BAR_FILL = 0xFFFFFFFF;
+            LYRIC_DIM = 0x61FFFFFF; LYRIC_PAST = 0xB8FFFFFF; LYRIC_NOW = 0xFFFFFFFF;
         } else {
-            BG = 0xFFEBEBEB; MAIN = 0xFFFFFFFF; CARD = 0xFFF4F4F4; ELEVATED = 0xFFFFFFFF;
-            TEXT = 0xFF121212; MUTED = 0xFF5A5A5A; BORDER = 0xFFD9D9D9;
+            BG = 0xFFEBEBEB; MAIN = 0xFFFFFFFF; CARD = 0xFFF4F4F4; CARD_HOVER = 0xFFECECEC;
+            ELEVATED = 0xFFE8E8E8; TEXT = 0xFF121212; MUTED = 0xFF5A5A5A; SUBDUED = 0xFF6F6F6F;
+            BORDER = 0xFFDCDCDC;
+            HOVER = 0x0D000000;        // rgba(0,0,0,.05)
+            HOVER_STRONG = 0x17000000; // rgba(0,0,0,.09)
+            PLAY_BG = 0xFF121212; PLAY_FG = 0xFFFFFFFF;
+            CHIP_ON_BG = 0xFF121212; CHIP_ON_FG = 0xFFFFFFFF;
+            BAR_BG = 0x2E000000;       // rgba(0,0,0,.18)
+            BAR_FILL = 0xFF121212;
+            LYRIC_DIM = 0x52000000; LYRIC_PAST = 0x8C000000; LYRIC_NOW = 0xFF121212;
         }
-        ACCENT = ACCENTS[0];
-        for (int i = 0; i < ACCENT_NAMES.length; i++)
-            if (ACCENT_NAMES[i].equals(accent)) ACCENT = ACCENTS[i];
+        ACCENT = ACCENTS[0]; ACCENT_BASE = ACCENT_BASES[0];
+        for (int i = 0; i < ACCENT_NAMES.length; i++) {
+            if (ACCENT_NAMES[i].equals(accent)) {
+                ACCENT = ACCENTS[i]; ACCENT_BASE = ACCENT_BASES[i];
+            }
+        }
+        if (!dark && ACCENT == ACCENTS[0]) { ACCENT = 0xFF1DB954; ACCENT_BASE = 0xFF169C46; }
     }
 
     static { apply("dark", "green"); }
+
+    /** Warna dengan alpha fraksi 0..1 (pengganti rgba()/color-mix transparan). */
+    public static int alpha(int color, float fraction) {
+        int a = Math.round(255f * Math.max(0f, Math.min(1f, fraction)));
+        return (a << 24) | (color & 0x00FFFFFF);
+    }
+
+    /** Campur dua warna opak: t=0 -> c1, t=1 -> c2 (color-mix in srgb). */
+    public static int mix(int c1, int c2, float t) {
+        int r = Math.round(Color.red(c1) + (Color.red(c2) - Color.red(c1)) * t);
+        int g = Math.round(Color.green(c1) + (Color.green(c2) - Color.green(c1)) * t);
+        int b = Math.round(Color.blue(c1) + (Color.blue(c2) - Color.blue(c1)) * t);
+        return Color.rgb(r, g, b);
+    }
+
+    /** --liked-grad: linear-gradient(135deg,#450af5,#8d67ab 48%,var(--accent)). */
+    public static GradientDrawable likedGradient(float radiusDp, Context c) {
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFF450AF5, 0xFF8D67AB, ACCENT_BASE});
+        g.setCornerRadius(dp(c, radiusDp));
+        return g;
+    }
 
     private Ui() {}
 
@@ -100,11 +165,33 @@ public final class Ui {
     }
 
     public static TextView text(Context c, String s, float sp, int color, boolean bold) {
+        return textW(c, s, sp, color, bold ? 700 : 400);
+    }
+
+    /** Teks dengan bobot CSS (400/500/600/700/800/900) + letter-spacing body -0.01em. */
+    public static TextView textW(Context c, String s, float sp, int color, int weight) {
         TextView t = new TextView(c);
         t.setText(s == null ? "" : s);
         t.setTextSize(sp);
         t.setTextColor(color);
-        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setIncludeFontPadding(false);
+        t.setLetterSpacing(-0.01f);
+        if (weight >= 600) {
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                t.setTypeface(Typeface.create(Typeface.DEFAULT, weight, false));
+            } else {
+                t.setTypeface(Typeface.DEFAULT_BOLD);
+            }
+        } else if (weight >= 500 && android.os.Build.VERSION.SDK_INT >= 28) {
+            t.setTypeface(Typeface.create(Typeface.DEFAULT, weight, false));
+        }
+        return t;
+    }
+
+    /** Judul besar: letter-spacing rapat ala CSS (-0.03..-0.045em). */
+    public static TextView heading(Context c, String s, float sp, int color, float trackingEm) {
+        TextView t = textW(c, s, sp, color, 800);
+        t.setLetterSpacing(trackingEm);
         return t;
     }
 
@@ -114,27 +201,33 @@ public final class Ui {
         return t;
     }
 
-    /** Tombol pill; filled=aksen teks hitam, else elevated teks utama. */
+    /** .pill-btn web: transparan + border teks 28%, padding 10x18, min-h 40, 13.5px/700.
+     *  filled = .pill-btn.primary: --accent-bright teks --on-accent, padding 14x32, 15px. */
     public static TextView pill(Context c, String label, boolean filled, View.OnClickListener click) {
-        TextView t = text(c, label, 14, filled ? Color.BLACK : TEXT, true);
+        TextView t = textW(c, label, filled ? 15f : 13.5f, filled ? ON_ACCENT : TEXT, 700);
         t.setGravity(Gravity.CENTER);
-        t.setBackground(round(filled ? ACCENT : ELEVATED, 999, c));
-        t.setPadding(dp(c, 18), dp(c, 12), dp(c, 18), dp(c, 12));
-        t.setMinHeight(dp(c, 48));
+        if (filled) {
+            t.setBackground(round(ACCENT, 999, c));
+            t.setPadding(dp(c, 32), dp(c, 14), dp(c, 32), dp(c, 14));
+        } else {
+            t.setBackground(roundStroke(Color.TRANSPARENT, alpha(TEXT, 0.28f), 999, c));
+            t.setPadding(dp(c, 18), dp(c, 10), dp(c, 18), dp(c, 10));
+        }
+        t.setMinHeight(dp(c, 40));
         if (click != null) t.setOnClickListener(click);
         return t;
     }
 
-    /** Warna aktif chip/segment ala web: putih teks hitam (gelap) / hitam teks putih (terang). */
-    public static int chipOnBg() { return dark ? Color.WHITE : 0xFF121212; }
-    public static int chipOnFg() { return dark ? Color.BLACK : Color.WHITE; }
+    public static int chipOnBg() { return CHIP_ON_BG; }
+    public static int chipOnFg() { return CHIP_ON_FG; }
 
+    /** .chip web: padding 9x14, min-h 36, 13px/600 (aktif 700), bg --hover-strong. */
     public static TextView chip(Context c, String label, boolean selected, View.OnClickListener click) {
-        TextView t = text(c, label, 13, selected ? chipOnFg() : TEXT, true);
+        TextView t = textW(c, label, 13, selected ? CHIP_ON_FG : TEXT, selected ? 700 : 600);
         t.setGravity(Gravity.CENTER);
-        t.setBackground(round(selected ? chipOnBg() : ELEVATED, 999, c));
-        t.setPadding(dp(c, 14), dp(c, 8), dp(c, 14), dp(c, 8));
-        t.setMinHeight(dp(c, 40));
+        t.setBackground(round(selected ? CHIP_ON_BG : HOVER_STRONG, 999, c));
+        t.setPadding(dp(c, 14), dp(c, 9), dp(c, 14), dp(c, 9));
+        t.setMinHeight(dp(c, 36));
         if (click != null) t.setOnClickListener(click);
         return t;
     }
@@ -385,11 +478,11 @@ public final class Ui {
         return i;
     }
 
-    /** Tombol ikon sentuh min 48dp (ikon di tengah). */
+    /** Tombol ikon sentuh --touch 44dp (ikon di tengah); .icon-btn web min 40px. */
     public static android.widget.FrameLayout iconButton(Context c, String name, int iconDp,
                                                         int color, View.OnClickListener click) {
         android.widget.FrameLayout f = new android.widget.FrameLayout(c);
-        f.setLayoutParams(lp(dp(c, 48), dp(c, 48)));
+        f.setLayoutParams(lp(dp(c, TOUCH), dp(c, TOUCH)));
         Icon i = icon(c, name, iconDp, color);
         android.widget.FrameLayout.LayoutParams p = new android.widget.FrameLayout.LayoutParams(
                 dp(c, iconDp), dp(c, iconDp), Gravity.CENTER);
@@ -451,11 +544,26 @@ public final class Ui {
         private boolean circle;
         private float radiusDp = 8;
         private String url;
+        private Runnable onBitmapLoaded;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
 
         public Cover(Context c) { super(c); }
 
         public void setCircle(boolean circle) { this.circle = circle; invalidate(); }
+        public void setOnBitmapLoaded(Runnable r) { onBitmapLoaded = r; }
+        public Bitmap bitmap() { return bmp; }
+
+        /** Warna rata-rata cover (untuk --player-accent/--np-accent web). */
+        public int averageColor(int fallback) {
+            if (bmp == null) return fallback;
+            Bitmap small = Bitmap.createScaledBitmap(bmp, 8, 8, true);
+            long r = 0, g = 0, b = 0;
+            for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) {
+                int px = small.getPixel(x, y);
+                r += Color.red(px); g += Color.green(px); b += Color.blue(px);
+            }
+            return Color.rgb((int) (r / 64), (int) (g / 64), (int) (b / 64));
+        }
         public void setRadiusDp(float r) { radiusDp = r; invalidate(); }
 
         public void load(String u) {
@@ -471,7 +579,10 @@ public final class Ui {
                     CACHE.put(target, b);
                     MAIN_H.post(new Runnable() {
                         @Override public void run() {
-                            if (target.equals(url)) { bmp = b; invalidate(); }
+                            if (target.equals(url)) {
+                                bmp = b; invalidate();
+                                if (onBitmapLoaded != null) onBitmapLoaded.run();
+                            }
                         }
                     });
                 }
@@ -521,12 +632,18 @@ public final class Ui {
                 cv.drawBitmap(bmp, null,
                         new RectF((w - dw) / 2f, (h - dh) / 2f, (w + dw) / 2f, (h + dh) / 2f), paint);
             } else {
+                // .art-ph: linear-gradient(145deg,#2a2a2a,#1a1a1a), ikon 38% #6a6a6a
+                android.graphics.LinearGradient lg = new android.graphics.LinearGradient(
+                        0, 0, w, h,
+                        dark ? 0xFF2A2A2A : 0xFFE8E8E8,
+                        dark ? 0xFF1A1A1A : 0xFFD8D8D8,
+                        android.graphics.Shader.TileMode.CLAMP);
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(ELEVATED);
+                paint.setShader(lg);
                 cv.drawRect(0, 0, w, h, paint);
-                // ikon note sederhana di tengah
-                float s = Math.min(w, h) * 0.42f;
-                Icon note = new Icon(getContext(), "note", MUTED);
+                paint.setShader(null);
+                float s = Math.min(w, h) * 0.38f;
+                Icon note = new Icon(getContext(), "note", dark ? 0xFF6A6A6A : 0xFF8A8A8A);
                 note.measure(View.MeasureSpec.makeMeasureSpec((int) s, View.MeasureSpec.EXACTLY),
                         View.MeasureSpec.makeMeasureSpec((int) s, View.MeasureSpec.EXACTLY));
                 note.layout(0, 0, (int) s, (int) s);
