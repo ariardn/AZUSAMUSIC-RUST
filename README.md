@@ -17,6 +17,39 @@ programmatic** untuk UI native (bukan WebView), MediaPlayer, MediaSession,
 dan foreground service `mediaPlayback`. Packaging manual dengan tool resmi
 SDK: `aapt2 → javac → d8 → zipalign → apksigner`.
 
+## Download
+
+APK siap install (Android arm64-v8a, minSdk 24) ada di
+[GitHub Releases](https://github.com/ariardn/AZUSAMUSIC-RUST/releases) —
+ambil file `azusa-music-vX.Y.Z.apk` terbaru lalu install. Update berikutnya
+cukup install menimpa, tidak perlu uninstall, karena semua rilis
+ditandatangani keystore tetap yang sama.
+
+Build rilis dibuat otomatis GitHub Actions
+([`.github/workflows/release.yml`](.github/workflows/release.yml)): push ke
+`main`, push tag `v*`, atau jalankan manual dari tab Actions
+(workflow_dispatch). Workflow menjalankan `cargo test`, membangun APK dengan
+pipeline `build-apk.sh` yang sama seperti lokal (JDK 17, Rust target
+aarch64-linux-android, SDK platform 35 + build-tools 35.0.0 + NDK
+27.2.12479018), mengunggah artifact, dan menerbitkan APK ke Release
+`v<versionName>` dari `android/AndroidManifest.xml`.
+
+Satu syarat sekali pasang: secret repo `KEYSTORE_BASE64` berisi base64
+keystore tetap (alias `azusa-debug`, password `android` — keystore yang sama
+dengan build lokal sejak v1.0.0, file-nya sendiri tidak masuk repo).
+Pasang dari GitHub: repo → Settings → Secrets and variables → Actions →
+New repository secret → nama `KEYSTORE_BASE64`, isi base64 keystore.
+Tanpa secret itu workflow tetap build artifact tes dengan keystore
+sementara, tapi Release sengaja dilewati (dan rilis tag `v*` gagal dengan
+pesan jelas) supaya APK publik tidak terbit dengan sertifikat yang berubah
+tiap run — sertifikat beda membuat update install gagal.
+
+Cara rilis versi baru: naikkan `versionCode`/`versionName` di
+`android/AndroidManifest.xml` (dan default di `build-apk.sh`), push ke
+`main` — Release `v<versionName>` terbit otomatis. Atau push tag `vX.Y.Z`
+untuk rilis dengan nama versi dari tag (versionCode tetap dari manifest,
+jadi tetap naikkan di manifest sebelum tag).
+
 ## Struktur
 
 - `src/` — Rust core (`azusa_core`): `lib.rs` (JNI + dispatch), klien

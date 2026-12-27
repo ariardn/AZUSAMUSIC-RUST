@@ -8,12 +8,20 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export PATH="$HOME/.cargo/bin:$PATH"
 
-SDK="$HOME/Android/Sdk"
-BT="$SDK/build-tools/35.0.0"
-ANDROID_JAR="$SDK/platforms/android-35/android.jar"
+# Semua path/versi/signing bisa di-override lewat env (dipakai CI GitHub
+# Actions); default = perilaku lokal VM seperti sebelumnya persis.
+SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
+BT="$SDK/build-tools/${BUILD_TOOLS_VERSION:-35.0.0}"
+ANDROID_JAR="$SDK/platforms/android-${ANDROID_PLATFORM:-35}/android.jar"
 BUILD="build-apk"
 SO="target/aarch64-linux-android/release/libazusa_core.so"
-APK_OUT="dist/azusa-music-rust-v1.0.7.apk"
+VERSION_CODE="${VERSION_CODE:-8}"
+VERSION_NAME="${VERSION_NAME:-1.0.7}"
+APK_OUT="${APK_OUT:-dist/azusa-music-rust-v$VERSION_NAME.apk}"
+KEYSTORE="${AZUSA_KEYSTORE:-debug.keystore}"
+KEY_ALIAS="${AZUSA_KEY_ALIAS:-azusa-debug}"
+KS_PASS="${AZUSA_KS_PASS:-android}"
+KEY_PASS="${AZUSA_KEY_PASS:-android}"
 JNI_SYMBOL="Java_id_web_ariardn_azusamusic_Core_nativeCall"
 
 for tool in "$BT/aapt2" "$BT/d8" "$BT/zipalign" "$BT/apksigner" "$ANDROID_JAR"; do
@@ -32,7 +40,7 @@ fi
 
 echo "==> [2/8] aapt2 compile + link resource"
 rm -rf "$BUILD"
-mkdir -p "$BUILD/compiled" "$BUILD/gen" "$BUILD/classes" "$BUILD/dex" \
+mkdir -p "$(dirname "$APK_OUT")" "$BUILD/compiled" "$BUILD/gen" "$BUILD/classes" "$BUILD/dex" \
          "$BUILD/pkg/lib/arm64-v8a" "$BUILD/assets/font" dist
 # Font Figtree (sama seperti web) disimpan di repo sebagai base64 teks di
 # android/font/ karena snapshot push hanya menerima UTF-8; decode di sini
@@ -53,8 +61,8 @@ cp android/font/OFL.txt "$BUILD/assets/font/OFL.txt"
     -A "$BUILD/assets" \
     --min-sdk-version 24 \
     --target-sdk-version 35 \
-    --version-code 8 \
-    --version-name 1.0.7 \
+    --version-code "$VERSION_CODE" \
+    --version-name "$VERSION_NAME" \
     --java "$BUILD/gen" \
     "$BUILD/compiled/res.zip"
 
@@ -92,13 +100,17 @@ echo "==> [7/8] apksigner (keystore debug lokal)"
 # PENTING: debug.keystore yang sama wajib dipakai untuk semua update.
 # Sertifikat beda pada package yang sama = install gagal di HP pengguna.
 # File ini lokal saja (di-.gitignore), jangan dihapus/digenerate ulang.
-if [ ! -f debug.keystore ]; then
-    echo "PERINGATAN: debug.keystore tidak ada, membuat baru. APK hasil build ini TIDAK bisa meng-update instalasi lama." >&2
+if [ ! -f "$KEYSTORE" ]; then
+    if [ "${REQUIRE_KEYSTORE:-0}" = "1" ]; then
+        echo "ERROR: keystore $KEYSTORE tidak ada dan REQUIRE_KEYSTORE=1 (CI rilis wajib keystore tetap dari secret, bukan generate baru)." >&2
+        exit 1
+    fi
+    echo "PERINGATAN: $KEYSTORE tidak ada, membuat baru. APK hasil build ini TIDAK bisa meng-update instalasi lama." >&2
     keytool -genkeypair -v \
-        -keystore debug.keystore \
-        -alias azusa-debug \
+        -keystore "$KEYSTORE" \
+        -alias "$KEY_ALIAS" \
         -keyalg RSA -keysize 2048 -validity 10000 \
-        -storepass android -keypass android \
+        -storepass "$KS_PASS" -keypass "$KEY_PASS" \
         -dname "CN=Azusa Music Debug,O=Azusa,C=ID"
 fi
 # v1+v2+v3 eksplisit: v1 untuk installer lama/OEM yang masih memeriksanya,
@@ -108,17 +120,17 @@ fi
     --v2-signing-enabled true \
     --v3-signing-enabled true \
     --v4-signing-enabled false \
-    --ks debug.keystore \
-    --ks-key-alias azusa-debug \
-    --ks-pass pass:android \
-    --key-pass pass:android \
+    --ks "$KEYSTORE" \
+    --ks-key-alias "$KEY_ALIAS" \
+    --ks-pass "pass:$KS_PASS" \
+    --key-pass "pass:$KEY_PASS" \
     --out "$APK_OUT" \
     "$BUILD/aligned.apk"
 
 echo "==> [8/8] verifikasi"
 BADGING="$("$BT/aapt2" dump badging "$APK_OUT")"
 echo "$BADGING" | grep -E "^(package|minSdkVersion|targetSdkVersion|launchable-activity|native-code):" || true
-echo "$BADGING" | grep -q "^package: name='id.web.ariardn.azusamusic' versionCode='8' versionName='1.0.7'" \
+echo "$BADGING" | grep -q "^package: name='id.web.ariardn.azusamusic' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" \
     || { echo "ERROR: package/versi badging tidak sesuai" >&2; exit 1; }
 echo "$BADGING" | grep -q "^launchable-activity: name='id.web.ariardn.azusamusic.MainActivity'" \
     || { echo "ERROR: launchable-activity bukan id.web.ariardn.azusamusic.MainActivity" >&2; exit 1; }
@@ -164,7 +176,7 @@ echo "$SIGN_VERIFY" | grep -q "Verified using v3 scheme (APK Signature Scheme v3
     || { echo "ERROR: tanda tangan v1 tidak valid" >&2; exit 1; }
 echo "tanda tangan v1+v2+v3: OK"
 
-NDK_DIR="$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)"
+NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)}}"
 LLVM_BIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
 if [ -x "$LLVM_BIN/llvm-nm" ]; then
     if ! "$LLVM_BIN/llvm-nm" -D --defined-only "$SO" | grep -q " $JNI_SYMBOL\$"; then
