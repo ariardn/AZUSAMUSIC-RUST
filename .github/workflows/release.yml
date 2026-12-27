@@ -62,7 +62,7 @@ jobs:
           export CC_aarch64_linux_android="$LLVM/aarch64-linux-android24-clang"
           export CXX_aarch64_linux_android="$LLVM/aarch64-linux-android24-clang++"
           export AR_aarch64_linux_android="$LLVM/llvm-ar"
-          ./build-apk.sh
+          bash build-apk.sh
       - uses: actions/upload-artifact@v4
         with:
           name: azusa-music-v${{ steps.ver.outputs.name }}
