@@ -23,7 +23,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 /// Dispatch utama, juga dipakai test host dan examples/probe.rs.
 pub fn call(method: &str, payload: &Value) -> Result<Value, String> {
     match method {
-        "ping" => Ok(json!({ "version": "1.0.8", "core": "rust" })),
+        "ping" => Ok(json!({ "version": "1.0.9", "core": "rust" })),
         "greeting" => Ok(json!({ "period": greeting_period(
             payload["hour"].as_u64().unwrap_or(0) as u32,
             payload["minute"].as_u64().unwrap_or(0) as u32,
@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn ping_and_unknown() {
         let data = call("ping", &json!({})).unwrap();
-        assert_eq!(data["version"], "1.0.8");
+        assert_eq!(data["version"], "1.0.9");
         assert_eq!(data["core"], "rust");
         assert!(call("tidakAda", &json!({})).is_err());
         let env: Value = serde_json::from_str(&call_json("ping", "{}")).unwrap();

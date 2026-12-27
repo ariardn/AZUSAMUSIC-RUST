@@ -8,8 +8,8 @@ use base64::Engine;
 use serde_json::{json, Value};
 use sha2::Digest;
 
-const SUPABASE_URL: &str = "https://hqhnxrprikfrqvckngmm.supabase.co";
-const PUBLISHABLE_KEY: &str = "sb_publishable_IcQHIidfwAiQOw-esi1OqA_U-bdDTM5";
+const SUPABASE_URL: &str = "https://vexdikewrsbtvapeexom.supabase.co";
+const PUBLISHABLE_KEY: &str = "sb_publishable_oG4dXGO6ksI-953ZhNiqbQ_BOMKRAmY";
 // Redirect login Google/lupa password lewat halaman callback https di
 // domain web: domain itu sudah terdaftar di Supabase Redirect URLs
 // (https://azusa-music.vercel.app/**), sedangkan skema azusa:// belum,
