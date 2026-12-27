@@ -9,7 +9,9 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.LruCache;
@@ -107,12 +109,260 @@ public final class Ui {
         return Color.rgb(r, g, b);
     }
 
-    /** --liked-grad: linear-gradient(135deg,#450af5,#8d67ab 48%,var(--accent)). */
-    public static GradientDrawable likedGradient(float radiusDp, Context c) {
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFF450AF5, 0xFF8D67AB, ACCENT_BASE});
-        g.setCornerRadius(dp(c, radiusDp));
-        return g;
+    // ===== Gradient CSS web (styles.css) =====
+    // Helper terpusat: sudut CSS (0deg = ke atas, 90 = ke kanan,
+    // 135 = TL->BR, 180 = ke bawah), stop fraksi atau stop dp tetap
+    // (mis. fade 200px di #main), radius sudut, stroke opsional.
+
+    /** hsl() CSS -> warna Android (h derajat, s/l fraksi 0..1). */
+    public static int hsl(float h, float s, float l) {
+        float c = (1f - Math.abs(2f * l - 1f)) * s;
+        float x = c * (1f - Math.abs(((h / 60f) % 2f) - 1f));
+        float m = l - c / 2f;
+        float r, g, b;
+        if (h < 60) { r = c; g = x; b = 0; }
+        else if (h < 120) { r = x; g = c; b = 0; }
+        else if (h < 180) { r = 0; g = c; b = x; }
+        else if (h < 240) { r = 0; g = x; b = c; }
+        else if (h < 300) { r = x; g = 0; b = c; }
+        else { r = c; g = 0; b = x; }
+        return Color.rgb(Math.round((r + m) * 255), Math.round((g + m) * 255),
+                Math.round((b + m) * 255));
+    }
+
+    /** hueFrom() app.js persis: hash 31*h+charCode (int32) % 360. */
+    public static int hueFrom(String seed) {
+        String str = (seed == null || seed.isEmpty()) ? "home" : seed;
+        int h = 0;
+        for (int i = 0; i < str.length(); i++) h = 31 * h + str.charAt(i);
+        return Math.abs(h % 360);
+    }
+
+    /** Drawable linear-gradient CSS. stops = fraksi 0..1 (null = rata);
+     *  stopsDp = posisi stop dalam dp dari awal arah (null = pakai stops),
+     *  untuk fade berpanjang tetap ala "var(--main-bg) 200px". */
+    public static class CssGradient extends Drawable {
+        private final float angleDeg;
+        private final int[] colors;
+        private final float[] stops;
+        private final float[] stopsDp;
+        private final float radiusPx;
+        private final int strokeColor;
+        private final float density;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        CssGradient(Context c, float angleDeg, int[] colors, float[] stops,
+                    float[] stopsDp, float radiusDp, int strokeColor) {
+            this.angleDeg = angleDeg;
+            this.colors = colors;
+            this.stops = stops;
+            this.stopsDp = stopsDp;
+            this.density = c.getResources().getDisplayMetrics().density;
+            this.radiusPx = radiusDp * density;
+            this.strokeColor = strokeColor;
+        }
+
+        @Override public void draw(Canvas cv) {
+            android.graphics.Rect b = getBounds();
+            float w = b.width(), h = b.height();
+            if (w <= 0 || h <= 0) return;
+            double rad = Math.toRadians(angleDeg);
+            // Arah CSS: 0deg menunjuk ke atas, searah jarum jam.
+            float dx = (float) Math.sin(rad), dy = (float) -Math.cos(rad);
+            float len = Math.abs(w * dx) + Math.abs(h * dy);
+            float cx = b.left + w / 2f, cy = b.top + h / 2f;
+            float x0 = cx - dx * len / 2f, y0 = cy - dy * len / 2f;
+            float x1 = cx + dx * len / 2f, y1 = cy + dy * len / 2f;
+            float[] pos = stops;
+            if (stopsDp != null) {
+                pos = new float[stopsDp.length];
+                for (int i = 0; i < stopsDp.length; i++) {
+                    pos[i] = stopsDp[i] < 0 ? 1f
+                            : Math.min(1f, stopsDp[i] * density / len);
+                }
+            }
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShader(new android.graphics.LinearGradient(
+                    x0, y0, x1, y1, colors, pos,
+                    android.graphics.Shader.TileMode.CLAMP));
+            RectF r = new RectF(b.left, b.top, b.right, b.bottom);
+            if (radiusPx > 0) cv.drawRoundRect(r, radiusPx, radiusPx, paint);
+            else cv.drawRect(r, paint);
+            paint.setShader(null);
+            if (strokeColor != 0) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(Math.max(1f, density));
+                paint.setColor(strokeColor);
+                float inset = paint.getStrokeWidth() / 2f;
+                RectF sr = new RectF(b.left + inset, b.top + inset,
+                        b.right - inset, b.bottom - inset);
+                if (radiusPx > 0) cv.drawRoundRect(sr, radiusPx, radiusPx, paint);
+                else cv.drawRect(sr, paint);
+            }
+        }
+
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) {
+            paint.setColorFilter(cf);
+        }
+        @Override public int getOpacity() {
+            return android.graphics.PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    /** linear-gradient(sudut, warna...) stop fraksi. */
+    public static CssGradient css(Context c, float angleDeg, int[] colors,
+                                  float[] stops, float radiusDp) {
+        return new CssGradient(c, angleDeg, colors, stops, null, radiusDp, 0);
+    }
+
+    /** linear-gradient dengan stop berpanjang dp tetap (fade 200px). */
+    public static CssGradient cssDp(Context c, float angleDeg, int[] colors,
+                                    float[] stopsDp, float radiusDp) {
+        return new CssGradient(c, angleDeg, colors, null, stopsDp, radiusDp, 0);
+    }
+
+    /** #main: linear-gradient(180deg, hsl(--tint,14%,13%), main-bg 200px);
+     *  terang hsl(--tint,30%,88%) -> main-bg 280px. --tint dari hueFrom(key). */
+    public static CssGradient mainGradient(Context c, String tintKey) {
+        int hue = hueFrom(tintKey);
+        int top = dark ? hsl(hue, 0.14f, 0.13f) : hsl(hue, 0.30f, 0.88f);
+        float fade = dark ? 200f : 280f;
+        return cssDp(c, 180, new int[]{top, MAIN, MAIN},
+                new float[]{0f, fade, -1f}, 0);
+    }
+
+    /** .detail-head dua lapis: fade ke main-bg di atas
+     *  hsl(--tint,40%,32%) -> hsl(--tint,18%,14%)
+     *  (terang 50%/78% -> 30%/92%). */
+    public static LayerDrawable detailGradient(Context c, String seed) {
+        int hue = hueFrom(seed);
+        int top = dark ? hsl(hue, 0.40f, 0.32f) : hsl(hue, 0.50f, 0.78f);
+        int bottom = dark ? hsl(hue, 0.18f, 0.14f) : hsl(hue, 0.30f, 0.92f);
+        return new LayerDrawable(new Drawable[]{
+                css(c, 180, new int[]{top, bottom}, null, 0),
+                css(c, 180, new int[]{Color.TRANSPARENT, MAIN}, null, 0)});
+    }
+
+    /** #topbar: linear-gradient(180deg, main-bg 72%, transparent). */
+    public static CssGradient topbarGradient(Context c) {
+        return css(c, 180, new int[]{alpha(MAIN, 0.72f), Color.TRANSPARENT},
+                null, 0);
+    }
+
+    /** #nav-mobile: linear-gradient(0deg, bg 40%, bg 85% transparan). */
+    public static CssGradient navGradient(Context c) {
+        return css(c, 0, new int[]{BG, BG, alpha(BG, 0.85f)},
+                new float[]{0f, 0.40f, 1f}, 0);
+    }
+
+    /** --liked-grad: 135deg #450af5, #8d67ab 48%, var(--accent). */
+    public static CssGradient likedGradient(float radiusDp, Context c) {
+        return css(c, 135, new int[]{0xFF450AF5, 0xFF8D67AB, ACCENT_BASE},
+                new float[]{0f, 0.48f, 1f}, radiusDp);
+    }
+
+    /** .detail-ph / .pl-form-cover: 135deg #450af5, accent 55%, #c4efd9. */
+    public static CssGradient detailPhGradient(float radiusDp, Context c) {
+        return css(c, 135, new int[]{0xFF450AF5, ACCENT_BASE, 0xFFC4EFD9},
+                new float[]{0f, 0.55f, 1f}, radiusDp);
+    }
+
+    /** .pl-pick-ph: 135deg #450af5, var(--accent) 70%. */
+    public static CssGradient plPickPhGradient(float radiusDp, Context c) {
+        return css(c, 135, new int[]{0xFF450AF5, ACCENT_BASE},
+                new float[]{0f, 0.70f}, radiusDp);
+    }
+
+    /** .pl-form-cover.im (impor): 135deg #e13300, #ff8a00 50%, #ffd36b. */
+    public static CssGradient importCoverGradient(float radiusDp, Context c) {
+        return css(c, 135, new int[]{0xFFE13300, 0xFFFF8A00, 0xFFFFD36B},
+                new float[]{0f, 0.50f, 1f}, radiusDp);
+    }
+
+    /** Miniplayer mobile: overlay rgba(18,18,18,.62) di atas
+     *  rgb(--player-accent), ditambah sheen desktop
+     *  linear-gradient(0deg, rgba(accent,0), rgba(accent,.20));
+     *  radius 12, border teks 10%. */
+    public static LayerDrawable miniGradient(Context c, int accent) {
+        int base = mix(ELEVATED, accent, 0.42f);
+        CssGradient sheen = new CssGradient(c, 0,
+                new int[]{alpha(accent, 0f), alpha(accent, 0.20f)},
+                new float[]{0f, 1f}, null, RADIUS_LG, alpha(TEXT, 0.10f));
+        return new LayerDrawable(new Drawable[]{
+                round(base, RADIUS_LG, c), sheen});
+    }
+
+    /** #nowplaying: linear-gradient(180deg, rgba(np-accent,.55),
+     *  rgba(18,18,18,.9) 55%, #121212) di atas #121212. */
+    public static LayerDrawable npGradient(Context c, int accent) {
+        GradientDrawable base = new GradientDrawable();
+        base.setColor(0xFF121212);
+        return new LayerDrawable(new Drawable[]{base,
+                css(c, 180, new int[]{alpha(accent, 0.55f),
+                                alpha(0xFF121212, 0.90f), 0xFF121212},
+                        new float[]{0f, 0.55f, 1f}, 0)});
+    }
+
+    /** #np-bg::after di atas cover blur:
+     *  180deg rgba(0,0,0,.30), .45 40%, .70
+     *  (terang .38 / .52 40% / .72). */
+    public static CssGradient npBlurOverlay(Context c) {
+        float a = dark ? 0.30f : 0.38f;
+        float b = dark ? 0.45f : 0.52f;
+        float d = dark ? 0.70f : 0.72f;
+        return css(c, 180, new int[]{alpha(Color.BLACK, a),
+                        alpha(Color.BLACK, b), alpha(Color.BLACK, d)},
+                new float[]{0f, 0.40f, 1f}, 0);
+    }
+
+    /** #np-lyrics: linear-gradient(180deg, rgba(0,0,0,.15), rgba(0,0,0,.42))
+     *  radius 12. */
+    public static CssGradient lyricsGradient(Context c) {
+        return css(c, 180, new int[]{alpha(Color.BLACK, 0.15f),
+                alpha(Color.BLACK, 0.42f)}, null, RADIUS_LG);
+    }
+
+    /** .art-ph placeholder cover: 145deg #2a2a2a -> #1a1a1a
+     *  (terang #e8e8e8 -> #d8d8d8). */
+    public static CssGradient artPhGradient(Context c, float radiusDp) {
+        return css(c, 145, dark
+                ? new int[]{0xFF2A2A2A, 0xFF1A1A1A}
+                : new int[]{0xFFE8E8E8, 0xFFD8D8D8}, null, radiusDp);
+    }
+
+    /** .skeleton shimmer: 90deg card 25%, card-hover 50%, card 75%,
+     *  background-size 200% animasi 1.4s (sk). */
+    public static class Skeleton extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private long startMs;
+        public Skeleton(Context c) {
+            super(c);
+            startMs = android.os.SystemClock.uptimeMillis();
+        }
+        @Override protected void onDraw(Canvas cv) {
+            float w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float t = ((android.os.SystemClock.uptimeMillis() - startMs) % 1400) / 1400f;
+            // background-position 0% -> 200%: jendela 200% bergeser kiri.
+            float shift = -t * w;
+            paint.setShader(new android.graphics.LinearGradient(
+                    shift, 0, shift + 2 * w, 0,
+                    new int[]{CARD, CARD, CARD_HOVER, CARD, CARD},
+                    new float[]{0f, 0.125f, 0.25f, 0.375f, 1f},
+                    android.graphics.Shader.TileMode.CLAMP));
+            float r = dp(getContext(), RADIUS);
+            cv.drawRoundRect(new RectF(0, 0, w, h), r, r, paint);
+            paint.setShader(null);
+            postInvalidateDelayed(50);
+        }
+    }
+
+    public static Skeleton skeleton(Context c, int wDp, int hDp) {
+        Skeleton v = new Skeleton(c);
+        v.setLayoutParams(lp(wDp < 0 ? ViewGroup.LayoutParams.MATCH_PARENT
+                : dp(c, wDp), dp(c, hDp)));
+        return v;
     }
 
     private Ui() {}
@@ -239,9 +489,8 @@ public final class Ui {
     }
 
     public static int tintFrom(String seed, int alpha) {
-        int h = seed == null ? 0 : seed.hashCode();
-        float hue = Math.abs(h % 360);
-        return Color.HSVToColor(alpha, new float[]{hue, 0.55f, dark ? 0.45f : 0.75f});
+        return Color.HSVToColor(alpha,
+                new float[]{hueFrom(seed), 0.55f, dark ? 0.45f : 0.75f});
     }
 
     public static String fmtTime(long ms) {
@@ -553,16 +802,26 @@ public final class Ui {
         public void setOnBitmapLoaded(Runnable r) { onBitmapLoaded = r; }
         public Bitmap bitmap() { return bmp; }
 
-        /** Warna rata-rata cover (untuk --player-accent/--np-accent web). */
+        /** Warna dominan cover ala coverAccentVar() app.js: sampel grid
+         *  16x16, lewati near-black/near-white/abu, fallback rgb(80,80,80)
+         *  bila cover datar/mono. Untuk --player-accent/--np-accent. */
         public int averageColor(int fallback) {
             if (bmp == null) return fallback;
-            Bitmap small = Bitmap.createScaledBitmap(bmp, 8, 8, true);
+            Bitmap small = Bitmap.createScaledBitmap(bmp, 16, 16, true);
             long r = 0, g = 0, b = 0;
-            for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) {
+            int count = 0;
+            for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) {
                 int px = small.getPixel(x, y);
-                r += Color.red(px); g += Color.green(px); b += Color.blue(px);
+                if (Color.alpha(px) < 125) continue;
+                int pr = Color.red(px), pg = Color.green(px), pb = Color.blue(px);
+                int max = Math.max(pr, Math.max(pg, pb));
+                int min = Math.min(pr, Math.min(pg, pb));
+                if (max < 24 || min > 232 || max - min < 12) continue;
+                r += pr; g += pg; b += pb; count++;
             }
-            return Color.rgb((int) (r / 64), (int) (g / 64), (int) (b / 64));
+            if (count == 0) return Color.rgb(80, 80, 80);
+            return Color.rgb((int) (r / count), (int) (g / count),
+                    (int) (b / count));
         }
         public void setRadiusDp(float r) { radiusDp = r; invalidate(); }
 
@@ -633,8 +892,13 @@ public final class Ui {
                         new RectF((w - dw) / 2f, (h - dh) / 2f, (w + dw) / 2f, (h + dh) / 2f), paint);
             } else {
                 // .art-ph: linear-gradient(145deg,#2a2a2a,#1a1a1a), ikon 38% #6a6a6a
+                // 145deg CSS: arah (sin145, -cos145) dari tengah.
+                double rad = Math.toRadians(145);
+                float dx = (float) Math.sin(rad), dy = (float) -Math.cos(rad);
+                float len = Math.abs(w * dx) + Math.abs(h * dy);
                 android.graphics.LinearGradient lg = new android.graphics.LinearGradient(
-                        0, 0, w, h,
+                        w / 2f - dx * len / 2f, h / 2f - dy * len / 2f,
+                        w / 2f + dx * len / 2f, h / 2f + dy * len / 2f,
                         dark ? 0xFF2A2A2A : 0xFFE8E8E8,
                         dark ? 0xFF1A1A1A : 0xFFD8D8D8,
                         android.graphics.Shader.TileMode.CLAMP);

@@ -187,7 +187,7 @@ pub fn probe_range(url: &str, user_agent: &str, range: &str) -> Result<u16, Stri
     let mut resp = agent()
         .get(url)
         .config()
-        .timeout_global(Some(Duration::from_secs(7)))
+        .timeout_global(Some(Duration::from_secs(3)))
         .build()
         .header("User-Agent", user_agent)
         .header("Range", range)

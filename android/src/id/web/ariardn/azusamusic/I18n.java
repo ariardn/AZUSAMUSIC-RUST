@@ -85,7 +85,7 @@ public final class I18n {
         p("change_name", "Ubah nama", "Change name");
         p("save_name", "Simpan nama", "Save name");
         p("clear_history", "Hapus riwayat putar", "Clear play history");
-        p("version", "Versi 1.0.2", "Version 1.0.2");
+        p("version", "Versi 1.0.3", "Version 1.0.3");
         p("login_title", "Masuk ke Azusa", "Log in to Azusa");
         p("login_sub", "Playlist, lagu favorit, dan rekomendasi personalmu tersimpan di akun Azusa.",
                 "Your playlists, favorite songs, and personal recommendations are saved in your Azusa account.");

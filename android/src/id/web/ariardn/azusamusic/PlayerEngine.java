@@ -118,6 +118,12 @@ public final class PlayerEngine {
     private boolean sponsorBlockEnabled = false;
     private boolean highQuality = false;
     private long pendingSeekMs = -1;
+    // Timing ketuk -> bunyi (log AzusaPlayer "timing ...") + retry force.
+    private long playTapMs = 0;
+    private long resolveDoneMs = 0;
+    private boolean retriedForce = false;
+    private final java.util.Set<String> prefetching =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
     private final List<double[]> sponsorSegments = new ArrayList<double[]>();
     private boolean sponsorSegmentsLoaded = false;
 
@@ -228,14 +234,52 @@ public final class PlayerEngine {
      */
     public void play(final String videoId, final String title,
                      final String artist, final String coverUrl) {
+        playInternal(videoId, title, artist, coverUrl, false);
+    }
+
+    /**
+     * Panaskan cache URL stream core untuk lagu berikutnya (resolve di
+     * background, hasil dibuang — core menyimpan URL-nya). Saat lagu itu
+     * benar-benar diputar, resolve tinggal membaca cache (~0 ms).
+     */
+    public void prefetch(final String videoId) {
+        if (videoId == null || videoId.isEmpty() || videoId.equals(currentVideoId)) {
+            return;
+        }
+        if (!prefetching.add(videoId)) return;
+        JSONObject payload = new JSONObject();
+        try {
+            payload.put("videoId", videoId);
+            payload.put("hq", highQuality);
+        } catch (Exception ignored) {
+        }
+        Core.callAsync("stream", payload, new Core.Callback() {
+            @Override public void onOk(JSONObject data) {
+                prefetching.remove(videoId);
+                Log.i(TAG, "prefetch ok " + videoId
+                        + " cached=" + data.optBoolean("cached"));
+            }
+            @Override public void onError(String message) {
+                prefetching.remove(videoId);
+            }
+        });
+    }
+
+    private void playInternal(final String videoId, final String title,
+                              final String artist, final String coverUrl,
+                              final boolean force) {
         if (!onMainThread()) {
             main.post(new Runnable() {
                 @Override
                 public void run() {
-                    play(videoId, title, artist, coverUrl);
+                    playInternal(videoId, title, artist, coverUrl, force);
                 }
             });
             return;
+        }
+        if (!force) {
+            playTapMs = SystemClock.uptimeMillis();
+            retriedForce = false;
         }
         final int gen = ++generation;
         currentVideoId = videoId;
@@ -278,6 +322,11 @@ public final class PlayerEngine {
                     notifyStateChanged();
                     return;
                 }
+                Log.i(TAG, "timing preparedMs="
+                        + (SystemClock.uptimeMillis() - playTapMs)
+                        + " prepareMs=" + (resolveDoneMs > 0
+                                ? SystemClock.uptimeMillis() - resolveDoneMs : -1)
+                        + " force=" + force);
                 applySpeed();
                 requestAudioFocus();
                 try {
@@ -319,6 +368,16 @@ public final class PlayerEngine {
             public boolean onError(MediaPlayer mp, int what, int extra) {
                 if (gen == generation && mp == player) {
                     Log.w(TAG, "MediaPlayer error what=" + what + " extra=" + extra);
+                    // URL client pertama tidak di-probe di core demi cepat;
+                    // bila player menolaknya, retry sekali dengan force
+                    // (resolve baru + probe penuh) sebelum menyerah.
+                    if (!prepared && !retriedForce && wantPlaying) {
+                        retriedForce = true;
+                        Log.i(TAG, "timing retry force sesudah player error");
+                        playInternal(currentVideoId, currentTitle,
+                                currentArtist, currentCoverUrl, true);
+                        return true;
+                    }
                     fail(gen, "Lagu gagal diputar. Periksa koneksi lalu coba lagi.");
                 }
                 return true;
@@ -340,6 +399,7 @@ public final class PlayerEngine {
             payload.put("videoId", videoId);
             payload.put("video_id", videoId);
             payload.put("hq", highQuality);
+            if (force) payload.put("force", true);
         } catch (Exception ignored) {
         }
         Core.callAsync("stream", payload, new Core.Callback() {
@@ -348,6 +408,15 @@ public final class PlayerEngine {
                 if (gen != generation || player == null) {
                     return; // lagu sudah diganti user
                 }
+                resolveDoneMs = SystemClock.uptimeMillis();
+                JSONObject timing = data.optJSONObject("_timing");
+                Log.i(TAG, "timing tapToUrlMs=" + (resolveDoneMs - playTapMs)
+                        + " resolveMs=" + (timing == null ? -1
+                                : timing.optLong("resolveMs", -1))
+                        + " probeMs=" + (timing == null ? -1
+                                : timing.optLong("probeMs", -1))
+                        + " cached=" + data.optBoolean("cached")
+                        + " client=" + data.optString("client"));
                 String url = firstNonEmpty(data, "url", "streamUrl", "stream_url");
                 if (url == null) {
                     fail(gen, "Stream lagu tidak ditemukan. Coba lagu lain ya.");

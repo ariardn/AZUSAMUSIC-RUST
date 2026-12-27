@@ -71,12 +71,24 @@ fn print_stream(video_id: &str) {
         .and_then(|rest| rest.split('/').next())
         .unwrap_or("?");
     println!(
-        "stream: client={} itag={} mime={} bitrate={} durasi={}s host={} (probe Range awal+ekor lolos di dalam core)",
+        "stream: client={} itag={} mime={} bitrate={} durasi={}s host={} cached={} resolveMs={} probeMs={}",
         stream["client"].as_str().unwrap_or("?"),
         stream["itag"],
         stream["mimeType"].as_str().unwrap_or("?"),
         stream["bitrate"],
         stream["durationSeconds"],
-        host
+        host,
+        stream["cached"],
+        stream["_timing"]["resolveMs"],
+        stream["_timing"]["probeMs"]
+    );
+    // Panggilan kedua videoId sama: harus kena cache URL stream.
+    let t = std::time::Instant::now();
+    let again = call("stream", &json!({ "videoId": video_id })).expect("stream cache");
+    println!(
+        "stream#2 (cache): cached={} resolveMs={} wallMs={}",
+        again["cached"],
+        again["_timing"]["resolveMs"],
+        t.elapsed().as_millis()
     );
 }

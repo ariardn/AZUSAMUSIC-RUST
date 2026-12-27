@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 const YTM: &str = "https://music.youtube.com/youtubei/v1";
 const YT_TIMEOUT: u64 = 12;
-const STREAM_TIMEOUT: u64 = 7;
+const STREAM_TIMEOUT: u64 = 6;
 
 const WEB_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 
@@ -756,7 +756,7 @@ static NEWPIPE_VISITOR: VisitorCache = Mutex::new(None);
 fn cache_get(cache: &VisitorCache) -> Option<String> {
     let guard = cache.lock().ok()?;
     let (v, t) = guard.as_ref()?;
-    if t.elapsed() < Duration::from_secs(20 * 60) {
+    if t.elapsed() < Duration::from_secs(60 * 60) {
         Some(v.clone())
     } else {
         None
@@ -769,7 +769,7 @@ fn cache_put(cache: &VisitorCache, v: &str) {
     }
 }
 
-/// visitorData dari guide WEB_REMIX, cache 20 menit.
+/// visitorData dari guide WEB_REMIX, cache 60 menit.
 fn guide_visitor_data() -> Option<String> {
     if let Some(v) = cache_get(&GUIDE_VISITOR) {
         return Some(v);
@@ -856,14 +856,14 @@ fn signature_timestamp() -> i64 {
         let page = http::get(
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
             &[("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/140 Safari/537.36")],
-            STREAM_TIMEOUT,
+            4,
         )
         .ok()?;
         let marker = "\"jsUrl\":\"";
         let start = page.body.find(marker)? + marker.len();
         let end = page.body[start..].find('"')? + start;
         let js_url = &page.body[start..end];
-        let js = http::get(&format!("https://www.youtube.com{js_url}"), &[], 15).ok()?;
+        let js = http::get(&format!("https://www.youtube.com{js_url}"), &[], 6).ok()?;
         let m = "signatureTimestamp:";
         let s = js.body.find(m)? + m.len();
         let digits: String = js.body[s..]
@@ -1039,7 +1039,10 @@ fn try_stream_client(
 }
 
 /// Probe URL terpilih: Range awal 1 KiB + Range ekor bila contentLength
-/// diketahui. Lolos bila keduanya 200/206.
+/// diketahui. Lolos bila keduanya 200/206. Hanya dipakai jalur fallback
+/// (force / client cadangan): client pertama tidak di-probe supaya ketuk
+/// -> bunyi tidak membayar 2 request ekstra; bila URL-nya ditolak,
+/// MediaPlayer error dan UI retry sekali dengan force=true (probe penuh).
 fn probe_stream(stream: &Value) -> bool {
     let Some(url) = stream.get("url").and_then(|u| u.as_str()) else {
         return false;
@@ -1068,7 +1071,63 @@ fn probe_stream(stream: &Value) -> bool {
     true
 }
 
+// --- cache URL stream ---
+// URL googlevideo berlaku ±6 jam (parameter expire= epoch detik).
+// Cache per (videoId, hq) supaya putar ulang / prev / repeat / prefetch
+// lagu berikutnya tidak resolve ulang. Entri kedaluwarsa dibuang saat
+// dibaca; force=true selalu resolve baru dan menimpa cache.
+
+type StreamCache = Mutex<std::collections::HashMap<(String, bool), (Value, Instant)>>;
+static STREAM_CACHE: std::sync::LazyLock<StreamCache> =
+    std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+fn stream_cache_get(video_id: &str, hq: bool) -> Option<Value> {
+    let mut guard = STREAM_CACHE.lock().ok()?;
+    let key = (video_id.to_string(), hq);
+    let fresh = guard
+        .get(&key)
+        .map(|(_, expiry)| *expiry > Instant::now())
+        .unwrap_or(false);
+    if fresh {
+        guard.get(&key).map(|(v, _)| v.clone())
+    } else {
+        guard.remove(&key);
+        None
+    }
+}
+
+fn stream_cache_put(video_id: &str, hq: bool, result: &Value) {
+    // Masa berlaku dari expire= di URL, dikurangi margin 5 menit;
+    // tanpa expire anggap 30 menit. Batas atas 5 jam.
+    let now_epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let expire = result
+        .get("url")
+        .and_then(|u| u.as_str())
+        .and_then(|u| {
+            u.split(['?', '&'])
+                .find_map(|kv| kv.strip_prefix("expire="))
+                .and_then(|v| v.parse::<i64>().ok())
+        });
+    let ttl_secs = match expire {
+        Some(e) => (e - now_epoch - 300).clamp(60, 5 * 3600),
+        None => 30 * 60,
+    };
+    if let Ok(mut guard) = STREAM_CACHE.lock() {
+        if guard.len() > 64 {
+            guard.retain(|_, (_, expiry)| *expiry > Instant::now());
+        }
+        guard.insert(
+            (video_id.to_string(), hq),
+            (result.clone(), Instant::now() + Duration::from_secs(ttl_secs as u64)),
+        );
+    }
+}
+
 pub fn stream(payload: &Value) -> Result<Value, String> {
+    let t_start = Instant::now();
     let video_id = req_str(payload, "videoId")?;
     if !is_id(video_id, 6, 20) {
         return Err("parameter tidak valid: videoId".into());
@@ -1077,29 +1136,91 @@ pub fn stream(payload: &Value) -> Result<Value, String> {
     let hq = payload.get("hq").and_then(|v| v.as_bool()).unwrap_or(false)
         || payload.get("yt_hq").and_then(|v| v.as_bool()).unwrap_or(false)
         || payload.get("quality").and_then(|v| v.as_str()) == Some("max");
-    let clients = stream_clients();
-    let guide_vd = guide_visitor_data();
-    let mut last_err = "tidak ada client yang berhasil".to_string();
-    for def in &clients {
-        let vd = if def.new_pipe {
-            newpipe_visitor_data(def).or_else(|| guide_vd.clone())
-        } else {
-            guide_vd.clone()
-        };
-        match try_stream_client(video_id, def, vd.as_deref(), hq) {
-            Ok(mut result) => {
-                if probe_stream(&result) {
-                    if let Value::Object(map) = &mut result {
-                        map.remove("_contentLength");
-                    }
-                    return Ok(result);
-                }
-                last_err = format!(
-                    "probe stream gagal untuk client {} (URL ditolak server)",
-                    def.name
+    // force=true: retry sesudah MediaPlayer error — bypass cache dan
+    // probe penuh tiap client sebelum URL diserahkan ke player.
+    let force = payload.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+    if !force {
+        if let Some(mut cached) = stream_cache_get(video_id, hq) {
+            if let Value::Object(map) = &mut cached {
+                map.insert("cached".into(), json!(true));
+                map.insert(
+                    "_timing".into(),
+                    json!({ "resolveMs": t_start.elapsed().as_millis() as u64,
+                            "probeMs": 0, "cached": true }),
                 );
             }
-            Err(e) => last_err = e,
+            return Ok(cached);
+        }
+    }
+    // Panaskan cache fallback (guide visitorData + signatureTimestamp)
+    // di background selagi client pertama dicoba: jalur bahagia tidak
+    // menunggu keduanya, jalur fallback tinggal membaca cache.
+    std::thread::spawn(|| {
+        let _ = guide_visitor_data();
+        let _ = signature_timestamp();
+    });
+    let clients = stream_clients();
+    let mut guide_vd: Option<Option<String>> = None; // lazy, hanya fallback
+    let mut last_err = "tidak ada client yang berhasil".to_string();
+    let mut probe_ms: u64 = 0;
+    for (idx, def) in clients.iter().enumerate() {
+        // Urutan percobaan per client:
+        // 1) VISIONOS 1.04 tanpa visitorData dulu (terbukti jalan dan
+        //    menghemat 1 request); gagal -> ambil visitorData, coba lagi.
+        // 2) Client cadangan dengan guide visitorData (lazy).
+        let mut attempts: Vec<Option<String>> = Vec::new();
+        if def.new_pipe {
+            attempts.push(None);
+        } else {
+            if guide_vd.is_none() {
+                guide_vd = Some(guide_visitor_data());
+            }
+            attempts.push(guide_vd.clone().flatten());
+        }
+        let mut attempt_idx = 0;
+        while attempt_idx < attempts.len() {
+            let vd = attempts[attempt_idx].clone();
+            attempt_idx += 1;
+            match try_stream_client(video_id, def, vd.as_deref(), hq) {
+                Ok(mut result) => {
+                    // Client pertama tanpa force: serahkan langsung ke
+                    // player (tanpa probe). Selain itu probe penuh.
+                    let need_probe = force || idx > 0;
+                    let t_probe = Instant::now();
+                    let probed_ok = !need_probe || probe_stream(&result);
+                    if need_probe {
+                        probe_ms += t_probe.elapsed().as_millis() as u64;
+                    }
+                    if probed_ok {
+                        if let Value::Object(map) = &mut result {
+                            map.remove("_contentLength");
+                            map.insert("cached".into(), json!(false));
+                            map.insert(
+                                "_timing".into(),
+                                json!({ "resolveMs": t_start.elapsed().as_millis() as u64,
+                                        "probeMs": probe_ms, "cached": false }),
+                            );
+                        }
+                        stream_cache_put(video_id, hq, &result);
+                        return Ok(result);
+                    }
+                    last_err = format!(
+                        "probe stream gagal untuk client {} (URL ditolak server)",
+                        def.name
+                    );
+                }
+                Err(e) => {
+                    last_err = e;
+                    // VISIONOS tanpa visitor gagal: coba sekali lagi
+                    // dengan visitorData resep NewPipe sebelum menyerah
+                    // ke client cadangan.
+                    if def.new_pipe && vd.is_none() && attempt_idx >= attempts.len() {
+                        if let Some(v) = newpipe_visitor_data(def) {
+                            attempts.push(Some(v));
+                        }
+                    }
+                }
+            }
         }
     }
     Err(format!("stream audio tidak tersedia: {last_err}"))

@@ -98,6 +98,8 @@ public class MainActivity extends Activity {
     private View miniProgressFill;
     private TextView npTitle, npArtist, npPos, npDur, npLyricPreview;
     private Ui.Cover npCover;
+    private FrameLayout npFrame;
+    private Ui.Cover npBlurCover;
     private Ui.Icon npPlayIcon, npHeartIcon, npShuffleIcon, npRepeatIcon;
     private SeekBar npSeek;
     private boolean npSeeking = false;
@@ -645,11 +647,7 @@ public class MainActivity extends Activity {
     private LinearLayout buildBottomNav() {
         LinearLayout nav = Ui.row(this);
         // #nav-mobile: linear-gradient(0deg,var(--bg) 40%, bg 85% transparan), h --navm-h 64
-        android.graphics.drawable.GradientDrawable navBg =
-                new android.graphics.drawable.GradientDrawable(
-                        android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
-                        new int[]{Ui.BG, Ui.alpha(Ui.BG, 0.85f)});
-        nav.setBackground(navBg);
+        nav.setBackground(Ui.navGradient(this));
         nav.setMinimumHeight(Ui.dp(this, Ui.NAVM_H));
         String[][] items = {
                 {"home", "home", I18n.t("home")},
@@ -709,20 +707,15 @@ public class MainActivity extends Activity {
     }
 
     private ScrollView pageScroll(LinearLayout col) {
+        return pageScroll(col, tab);
+    }
+
+    /** #main web: linear-gradient(180deg, hsl(--tint,14%,13%),
+     *  var(--main-bg) 200px); --tint = hueFrom(key) per rute/sapaan/id
+     *  (applyTint di app.js). Terang: hsl(--tint,30%,88%) -> main 280px. */
+    private ScrollView pageScroll(LinearLayout col, String tintKey) {
         ScrollView s = new ScrollView(this);
-        // #main: linear-gradient(180deg,hsl(--tint,14%,13%),var(--main-bg) 200px)
-        float[] hsl = new float[]{140f, 0.14f, Ui.dark ? 0.13f : 0.88f};
-        if (!Ui.dark) hsl[1] = 0.30f;
-        int tintTop = android.graphics.Color.HSVToColor(new float[]{hsl[0],
-                hsl[2] == 0 ? 0 : Math.min(1f, hsl[1] * (1f - Math.abs(2f * hsl[2] - 1f))
-                        / Math.max(0.01f, 1f - Math.abs(2f * hsl[2] - 1f))), hsl[2]
-                        + hsl[1] * Math.min(hsl[2], 1f - hsl[2])});
-        android.graphics.drawable.GradientDrawable mainBg =
-                new android.graphics.drawable.GradientDrawable(
-                        android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                        new int[]{tintTop, Ui.MAIN});
-        mainBg.setGradientRadius(Ui.dp(this, 200));
-        s.setBackground(mainBg);
+        s.setBackground(Ui.mainGradient(this, tintKey));
         s.setFillViewport(true);
         col.setPadding(Ui.dp(this, 16), Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 30));
         s.addView(col, new ScrollView.LayoutParams(
@@ -739,17 +732,28 @@ public class MainActivity extends Activity {
     }
 
     private View loadingView() {
+        // skeletonHTML web: judul 180x22 + 3 rak (judul 180x22,
+        // kartu 160x160), .skeleton shimmer 90deg card/card-hover 1.4s.
         LinearLayout col = Ui.col(this);
-        col.setGravity(Gravity.CENTER);
-        ProgressBar pb = new ProgressBar(this);
-        LinearLayout.LayoutParams p = Ui.lp(Ui.dp(this, 36), Ui.dp(this, 36));
-        p.gravity = Gravity.CENTER_HORIZONTAL;
-        col.addView(pb, p);
-        TextView t = Ui.text(this, I18n.t("loading"), 14, Ui.MUTED, false);
-        t.setGravity(Gravity.CENTER);
-        col.addView(t, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 10), 0, 0));
-        col.setPadding(0, Ui.dp(this, 32), 0, Ui.dp(this, 32));
+        col.addView(Ui.skeleton(this, 180, 22));
+        for (int shelf = 0; shelf < 3; shelf++) {
+            col.addView(Ui.skeleton(this, 180, 22),
+                    Ui.lpM(ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            0, Ui.dp(this, 24), 0, Ui.dp(this, 12)));
+            HorizontalScrollView hs = new HorizontalScrollView(this);
+            hs.setHorizontalScrollBarEnabled(false);
+            LinearLayout row = Ui.row(this);
+            for (int i = 0; i < 6; i++) {
+                Ui.Skeleton card = Ui.skeleton(this, 160, 160);
+                LinearLayout.LayoutParams cp = Ui.lp(Ui.dp(this, 160), Ui.dp(this, 160));
+                if (i > 0) cp.leftMargin = Ui.dp(this, 12);
+                row.addView(card, cp);
+            }
+            hs.addView(row);
+            col.addView(hs);
+        }
+        col.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 32));
         return col;
     }
 
@@ -1043,10 +1047,16 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Sapaan Inggris untuk --tint Beranda, persis applyTint(greet) web. */
+    private String greetKey() {
+        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        return hour < 11 ? "Good morning" : hour < 16 ? "Good afternoon" : "Good evening";
+    }
+
     // ================= Beranda =================
     private View buildHome() {
         LinearLayout col = Ui.col(this);
-        ScrollView scroll = pageScroll(col);
+        ScrollView scroll = pageScroll(col, greetKey());
 
         SimpleDateFormat df = new SimpleDateFormat("EEEE, d MMMM",
                 "en".equals(I18n.lang) ? Locale.US : new Locale("id", "ID"));
@@ -1253,7 +1263,7 @@ public class MainActivity extends Activity {
     // ================= Cari =================
     private View buildSearch() {
         LinearLayout col = Ui.col(this);
-        ScrollView scroll = pageScroll(col);
+        ScrollView scroll = pageScroll(col, "search");
         TextView title = Ui.heading(this, I18n.t("search"), 28, Ui.TEXT, -0.045f);
         col.addView(title, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, Ui.dp(this, 14)));
@@ -1415,10 +1425,24 @@ public class MainActivity extends Activity {
                         ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, Ui.dp(this, 12)));
             }
             int color = parseColor(cat.optString("color"), Ui.tintFrom(cat.optString("title"), 255));
-            TextView tile = Ui.heading(this, cat.optString("title"), 15, Color.WHITE, -0.02f);
+            // .mood-card: bg var(--mc) solid, radius 8, ::after "♪" 64px
+            // opacity .28 rotate(22deg) di kanan bawah (overflow hidden).
+            FrameLayout tile = new FrameLayout(this);
             tile.setBackground(Ui.round(color, Ui.RADIUS, this));
-            tile.setPadding(Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14));
-            tile.setGravity(Gravity.TOP | Gravity.START);
+            tile.setClipToOutline(true);
+            TextView note = Ui.textW(this, "\u266A", 64, Ui.alpha(Color.WHITE, 0.28f), 800);
+            note.setRotation(22f);
+            FrameLayout.LayoutParams np = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.END);
+            np.rightMargin = Ui.dp(this, -6);
+            np.bottomMargin = Ui.dp(this, -18);
+            tile.addView(note, np);
+            TextView label = Ui.heading(this, cat.optString("title"), 15, Color.WHITE, -0.02f);
+            label.setPadding(Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14));
+            tile.addView(label, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
             tile.setOnClickListener(v -> openCatalogDetail(
                     cat.optString("browseId"), cat.optString("params"), cat));
             LinearLayout.LayoutParams p = Ui.lp(0, Ui.dp(this, 84)); // aspect-ratio 2/1 di kolom ~168
@@ -1596,7 +1620,7 @@ public class MainActivity extends Activity {
     // ================= Tangga Lagu =================
     private View buildCharts() {
         LinearLayout col = Ui.col(this);
-        ScrollView scroll = pageScroll(col);
+        ScrollView scroll = pageScroll(col, "charts");
         SimpleDateFormat df = new SimpleDateFormat("EEEE, d MMMM",
                 "en".equals(I18n.lang) ? Locale.US : new Locale("id", "ID"));
         col.addView(Ui.text(this, df.format(new Date()), 13, Ui.MUTED, false));
@@ -1654,7 +1678,7 @@ public class MainActivity extends Activity {
                                    final JSONObject seedItem, final boolean push) {
         if (browseId == null || browseId.isEmpty()) return;
         LinearLayout col = Ui.col(this);
-        ScrollView scroll = pageScroll(col);
+        ScrollView scroll = pageScroll(col, browseId);
         col.addView(backBar(seedItem == null ? "" : seedItem.optString("title")));
         final LinearLayout body = Ui.col(this);
         col.addView(body);
@@ -1680,6 +1704,8 @@ public class MainActivity extends Activity {
 
     private View backBar(String title) {
         LinearLayout row = Ui.row(this);
+        // #topbar: linear-gradient(180deg, main-bg 72%, transparent)
+        row.setBackground(Ui.topbarGradient(this));
         FrameLayout back = Ui.iconButton(this, "chevron_left", 18,
                 Ui.dark ? Color.WHITE : Ui.TEXT, v -> onBackPressed());
         back.setBackground(Ui.round(Ui.dark ? 0x8C000000 : 0x14000000, 999, this)); // .tb-btn
@@ -1783,16 +1809,36 @@ public class MainActivity extends Activity {
     private View detailHeader(String seed, String thumb, boolean circle, String kicker,
                               String title, String subtitle, String description) {
         LinearLayout col = Ui.col(this);
-        int tint = Ui.tintFrom(seed, 255);
-        col.setBackground(Ui.gradient(tint, Ui.MAIN, 0, this));
+        // .detail-head: fade ke main-bg di atas hsl(--tint,40%,32%)
+        // -> hsl(--tint,18%,14%) (terang 50/78 -> 30/92), margin -16 sisi.
+        col.setBackground(Ui.detailGradient(this, seed));
         col.setPadding(Ui.dp(this, 16), Ui.dp(this, 48), Ui.dp(this, 16), Ui.dp(this, 20));
         col.setGravity(Gravity.CENTER_HORIZONTAL);
-        Ui.Cover cover = Ui.cover(this, thumb, 150, circle);
-        cover.setRadiusDp(8);
-        cover.setElevation(Ui.dp(this, 16)); // 0 8px 40px rgba(0,0,0,.55)
-        LinearLayout.LayoutParams cp = Ui.lp(Ui.dp(this, 150), Ui.dp(this, 150));
-        cp.gravity = Gravity.CENTER_HORIZONTAL;
-        col.addView(cover, cp);
+        LinearLayout.LayoutParams hp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        hp.leftMargin = Ui.dp(this, -16);
+        hp.rightMargin = Ui.dp(this, -16);
+        hp.bottomMargin = Ui.dp(this, 8);
+        col.setLayoutParams(hp);
+        if (thumb == null || thumb.isEmpty()) {
+            // .detail-ph: 135deg #450af5, accent 55%, #c4efd9 + ikon note
+            FrameLayout ph = new FrameLayout(this);
+            ph.setBackground(Ui.detailPhGradient(8, this));
+            ph.setElevation(Ui.dp(this, 16));
+            ph.addView(Ui.icon(this, "note", 72, Color.WHITE),
+                    new FrameLayout.LayoutParams(Ui.dp(this, 72), Ui.dp(this, 72),
+                            Gravity.CENTER));
+            LinearLayout.LayoutParams pp = Ui.lp(Ui.dp(this, 150), Ui.dp(this, 150));
+            pp.gravity = Gravity.CENTER_HORIZONTAL;
+            col.addView(ph, pp);
+        } else {
+            Ui.Cover cover = Ui.cover(this, thumb, 150, circle);
+            cover.setRadiusDp(8);
+            cover.setElevation(Ui.dp(this, 16)); // 0 8px 40px rgba(0,0,0,.55)
+            LinearLayout.LayoutParams cp = Ui.lp(Ui.dp(this, 150), Ui.dp(this, 150));
+            cp.gravity = Gravity.CENTER_HORIZONTAL;
+            col.addView(cover, cp);
+        }
         if (kicker != null && !kicker.isEmpty()) {
             TextView k = Ui.heading(this, kicker.toUpperCase(Locale.US), 12, Ui.MUTED, 0.08f);
             k.setGravity(Gravity.CENTER);
@@ -1849,26 +1895,38 @@ public class MainActivity extends Activity {
                                  final Store.Playlist playlist, final boolean liked,
                                  final boolean push) {
         LinearLayout col = Ui.col(this);
-        ScrollView scroll = pageScroll(col);
+        ScrollView scroll = pageScroll(col, liked ? "library" : (playlist == null ? title : playlist.id));
         col.addView(backBar(title));
         String thumb = tracks.isEmpty() ? "" : tracks.get(0).thumbnail;
         LinearLayout header = Ui.col(this);
         if (liked) {
-            header.setBackground(Ui.likedGradient(0, this));
+            // Web: .detail-head gradient tint + .detail-ph.liked
+            // (--liked-grad) sebagai cover-nya.
+            header.setBackground(Ui.detailGradient(this, "liked"));
             header.setPadding(Ui.dp(this, 16), Ui.dp(this, 48), Ui.dp(this, 16), Ui.dp(this, 20));
             header.setGravity(Gravity.CENTER_HORIZONTAL);
+            LinearLayout.LayoutParams hp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            hp.leftMargin = Ui.dp(this, -16);
+            hp.rightMargin = Ui.dp(this, -16);
+            hp.bottomMargin = Ui.dp(this, 8);
+            header.setLayoutParams(hp);
             FrameLayout heartBox = new FrameLayout(this);
-            heartBox.setLayoutParams(Ui.lp(Ui.dp(this, 150), Ui.dp(this, 150)));
+            heartBox.setBackground(Ui.likedGradient(8, this));
+            heartBox.setElevation(Ui.dp(this, 16));
+            LinearLayout.LayoutParams hb = Ui.lp(Ui.dp(this, 150), Ui.dp(this, 150));
+            hb.gravity = Gravity.CENTER_HORIZONTAL;
+            heartBox.setLayoutParams(hb);
             Ui.Icon heart = Ui.icon(this, "heart_fill", 72, Color.WHITE);
             heartBox.addView(heart, new FrameLayout.LayoutParams(
                     Ui.dp(this, 72), Ui.dp(this, 72), Gravity.CENTER));
             header.addView(heartBox);
-            TextView t = Ui.heading(this, title, 32, Color.WHITE, -0.045f);
+            TextView t = Ui.heading(this, title, 32, Ui.TEXT, -0.045f);
             t.setGravity(Gravity.CENTER);
             header.addView(t, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 14), 0, 0));
             TextView s = Ui.text(this, tracks.size() + I18n.t("songs_count_suffix"),
-                    14, 0xFFDDDDDD, false);
+                    14, Ui.MUTED, false);
             s.setGravity(Gravity.CENTER);
             header.addView(s, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 6), 0, 0));
@@ -1949,7 +2007,7 @@ public class MainActivity extends Activity {
     // ================= Library =================
     private View buildLibrary() {
         LinearLayout col = Ui.col(this);
-        ScrollView scroll = pageScroll(col);
+        ScrollView scroll = pageScroll(col, "library");
         col.addView(Ui.heading(this, I18n.t("library_title"), 28, Ui.TEXT, -0.045f),
                 Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, Ui.dp(this, 22)));
@@ -2338,6 +2396,18 @@ public class MainActivity extends Activity {
         final EditText input = input(I18n.t("my_playlist"), false);
         LinearLayout wrap = Ui.col(this);
         wrap.setPadding(Ui.dp(this, 24), Ui.dp(this, 12), Ui.dp(this, 24), 0);
+        // .pl-form-cover: 120x120 radius12, 135deg #450af5/accent55/#c4efd9
+        FrameLayout formCover = new FrameLayout(this);
+        formCover.setBackground(Ui.detailPhGradient(12, this));
+        formCover.setElevation(Ui.dp(this, 12));
+        formCover.addView(Ui.icon(this, "note", 42, Color.WHITE),
+                new FrameLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42),
+                        Gravity.CENTER));
+        LinearLayout.LayoutParams fcp = Ui.lp(Ui.dp(this, 120), Ui.dp(this, 120));
+        fcp.gravity = Gravity.CENTER_HORIZONTAL;
+        fcp.topMargin = Ui.dp(this, 4);
+        fcp.bottomMargin = Ui.dp(this, 18);
+        wrap.addView(formCover, fcp);
         wrap.addView(fieldLabel(I18n.t("playlist_name")));
         wrap.addView(input);
         styleDialog(dialogBuilder()
@@ -2603,9 +2673,19 @@ public class MainActivity extends Activity {
             row.setBackground(Ui.round(Ui.ELEVATED, Ui.RADIUS, this)); // .pl-pick
             row.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
             String thumb = p.tracks.isEmpty() ? "" : p.tracks.get(0).thumbnail;
-            Ui.Cover cover = Ui.cover(this, thumb, 44, false);
-            cover.setRadiusDp(6);
-            row.addView(cover, Ui.lp(Ui.dp(this, 44), Ui.dp(this, 44)));
+            if (thumb.isEmpty()) {
+                // .pl-pick-ph: 135deg #450af5, var(--accent) 70%
+                FrameLayout ph = new FrameLayout(this);
+                ph.setBackground(Ui.plPickPhGradient(6, this));
+                ph.addView(Ui.icon(this, "note", 20, Color.WHITE),
+                        new FrameLayout.LayoutParams(Ui.dp(this, 20), Ui.dp(this, 20),
+                                Gravity.CENTER));
+                row.addView(ph, Ui.lp(Ui.dp(this, 44), Ui.dp(this, 44)));
+            } else {
+                Ui.Cover cover = Ui.cover(this, thumb, 44, false);
+                cover.setRadiusDp(6);
+                row.addView(cover, Ui.lp(Ui.dp(this, 44), Ui.dp(this, 44)));
+            }
             LinearLayout texts = Ui.col(this);
             texts.addView(Ui.ellipsize(Ui.heading(this, p.name, 15,
                     has ? Ui.ACCENT : Ui.TEXT, -0.02f), 1));
@@ -2640,6 +2720,18 @@ public class MainActivity extends Activity {
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         LinearLayout wrap = Ui.col(this);
         wrap.setPadding(Ui.dp(this, 24), Ui.dp(this, 12), Ui.dp(this, 24), 0);
+        // .pl-form-cover.im: 135deg #e13300, #ff8a00 50%, #ffd36b
+        FrameLayout importCover = new FrameLayout(this);
+        importCover.setBackground(Ui.importCoverGradient(12, this));
+        importCover.setElevation(Ui.dp(this, 12));
+        importCover.addView(Ui.icon(this, "download", 42, Color.WHITE),
+                new FrameLayout.LayoutParams(Ui.dp(this, 42), Ui.dp(this, 42),
+                        Gravity.CENTER));
+        LinearLayout.LayoutParams icp = Ui.lp(Ui.dp(this, 120), Ui.dp(this, 120));
+        icp.gravity = Gravity.CENTER_HORIZONTAL;
+        icp.topMargin = Ui.dp(this, 4);
+        icp.bottomMargin = Ui.dp(this, 18);
+        wrap.addView(importCover, icp);
         wrap.addView(fieldLabel("Link"));
         wrap.addView(input);
         TextView hint = Ui.text(this, I18n.t("import_hint"), 13, Ui.MUTED, false);
@@ -3217,7 +3309,7 @@ public class MainActivity extends Activity {
 
     private View buildSettings() {
         LinearLayout col = Ui.col(this);
-        ScrollView scroll = pageScroll(col);
+        ScrollView scroll = pageScroll(col, "settings");
         col.addView(Ui.heading(this, I18n.t("settings"), 28, Ui.TEXT, -0.045f),
                 Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, Ui.dp(this, 22)));
@@ -3492,6 +3584,16 @@ public class MainActivity extends Activity {
         persistQueue();
         refreshPlayerUi();
         if (nowPlayingLayer != null) rebuildNowPlaying();
+        prefetchNext();
+    }
+
+    /** Resolve URL lagu berikutnya di background (cache core) supaya
+     *  next/auto-advance tinggal prepare player. */
+    private void prefetchNext() {
+        Store.Song nextSong = null;
+        if (!userQueue.isEmpty()) nextSong = userQueue.get(0);
+        else if (qIndex + 1 < queue.size()) nextSong = queue.get(qIndex + 1);
+        if (nextSong != null) player.prefetch(nextSong.videoId);
     }
 
     private long parseDurationMs(String duration) {
@@ -3521,6 +3623,7 @@ public class MainActivity extends Activity {
                         if (!inQueue(s.videoId)) queue.add(s);
                     }
                     persistQueue();
+                    prefetchNext();
                     if (nowPlayingLayer != null && "queue".equals(npTab)) rebuildNowPlaying();
                 }
             }
@@ -3544,6 +3647,7 @@ public class MainActivity extends Activity {
         userQueue.removeIf(s -> s.videoId.equals(song.videoId));
         userQueue.add(0, song);
         persistQueue();
+        player.prefetch(song.videoId);
         toast(I18n.t("will_play_next"));
         if (nowPlayingLayer != null) rebuildNowPlaying();
     }
@@ -3556,6 +3660,7 @@ public class MainActivity extends Activity {
         }
         userQueue.add(song);
         persistQueue();
+        prefetchNext();
         toast(I18n.t("added_to_queue"));
         if (nowPlayingLayer != null) rebuildNowPlaying();
     }
@@ -3793,9 +3898,7 @@ public class MainActivity extends Activity {
         wrap.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
         FrameLayout card = new FrameLayout(this);
         miniCard = card;
-        card.setBackground(Ui.roundStroke(
-                Ui.mix(Ui.ELEVATED, 0xFF5A5A5A, 0.42f), Ui.alpha(Ui.TEXT, 0.10f),
-                Ui.RADIUS_LG, this));
+        card.setBackground(Ui.miniGradient(this, 0xFF505050));
         card.setElevation(Ui.dp(this, 10)); // 0 10px 28px rgba(0,0,0,.32)
         card.setLayoutParams(Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, Ui.PLAYER_H)));
 
@@ -3852,13 +3955,12 @@ public class MainActivity extends Activity {
         return wrap;
     }
 
-    /** Tint miniplayer dari warna rata-rata cover (color-mix 42% + elevated). */
+    /** Tint miniplayer dari warna dominan cover: overlay .62 + sheen
+     *  linear-gradient(0deg, rgba(accent,0), rgba(accent,.20)). */
     private void applyMiniTint() {
         if (miniCard == null || miniCover == null) return;
-        int accent = miniCover.averageColor(0xFF5A5A5A);
-        miniCard.setBackground(Ui.roundStroke(
-                Ui.mix(Ui.ELEVATED, accent, 0.42f), Ui.alpha(Ui.TEXT, 0.10f),
-                Ui.RADIUS_LG, this));
+        int accent = miniCover.averageColor(0xFF505050);
+        miniCard.setBackground(Ui.miniGradient(this, accent));
     }
 
     private void refreshPlayerUi() {
@@ -3936,9 +4038,50 @@ public class MainActivity extends Activity {
     }
 
     private View buildNowPlaying() {
-        // #nowplaying selalu gelap: gradien aksen cover -> #121212
+        // #nowplaying: linear-gradient(180deg, rgba(np-accent,.55),
+        // rgba(18,18,18,.9) 55%, #121212) + #np-bg cover blur(80px)
+        // brightness(.3) saturate(1.3) scale(1.45) opacity .55 +
+        // overlay linear-gradient(180deg, rgba(0,0,0,.3), .45 40%, .7).
+        FrameLayout frame = new FrameLayout(this);
+        npFrame = frame;
+        frame.setBackground(Ui.npGradient(this, 0xFF1E1E1E));
+        npBlurCover = new Ui.Cover(this);
+        npBlurCover.setRadiusDp(0);
+        npBlurCover.setAlpha(0.55f);
+        npBlurCover.setScaleX(1.45f);
+        npBlurCover.setScaleY(1.45f);
+        // brightness(.3) + saturate(1.3) ala filter CSS.
+        android.graphics.ColorMatrix sat = new android.graphics.ColorMatrix();
+        sat.setSaturation(1.3f);
+        android.graphics.ColorMatrix bright = new android.graphics.ColorMatrix(
+                new float[]{0.3f, 0, 0, 0, 0, 0, 0.3f, 0, 0, 0,
+                        0, 0, 0.3f, 0, 0, 0, 0, 0, 1f, 0});
+        bright.preConcat(sat);
+        npBlurCover.setLayerType(View.LAYER_TYPE_HARDWARE,
+                new android.graphics.Paint());
+        // ColorFilter dipasang lewat paint layer di bawah (API apa pun);
+        // blur RenderEffect hanya API 31+, di bawahnya cover kecil yang
+        // di-scale besar sudah cukup lembut.
+        android.graphics.Paint layerPaint = new android.graphics.Paint();
+        layerPaint.setColorFilter(new android.graphics.ColorMatrixColorFilter(bright));
+        npBlurCover.setLayerType(View.LAYER_TYPE_HARDWARE, layerPaint);
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            float blurPx = Ui.dp(this, 80);
+            npBlurCover.setRenderEffect(android.graphics.RenderEffect
+                    .createBlurEffect(blurPx, blurPx,
+                            android.graphics.Shader.TileMode.CLAMP));
+        }
+        npBlurCover.setOnBitmapLoaded(() -> applyNpTint());
+        npBlurCover.load(current.thumbnail);
+        frame.addView(npBlurCover, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        View npOverlay = new View(this);
+        npOverlay.setBackground(Ui.npBlurOverlay(this));
+        frame.addView(npOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout col = Ui.col(this);
-        col.setBackgroundColor(0xFF121212);
         col.setPadding(Ui.dp(this, 18), Ui.dp(this, 2), Ui.dp(this, 18), Ui.dp(this, 10));
         // .np-handle 42x5 putih 35%
         View handle = new View(this);
@@ -4015,7 +4158,11 @@ public class MainActivity extends Activity {
         } else {
             buildSongTab(body);
         }
-        return col;
+        frame.addView(col, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        applyNpTint();
+        return frame;
     }
 
     /** #nowplaying .pill-btn: teks putih, border putih34%, bg putih10%. */
@@ -4024,15 +4171,13 @@ public class MainActivity extends Activity {
         pill.setBackground(Ui.roundStroke(0x1AFFFFFF, 0x57FFFFFF, 999, this));
     }
 
-    /** Latar NP dari aksen cover: rgba(accent,.55) -> #121212. */
+    /** Latar NP: rgba(np-accent,.55) -> rgba(18,18,18,.9) 55% -> #121212.
+     *  np-accent dari warna dominan cover (coverAccentVar web). */
     private void applyNpTint() {
-        if (nowPlayingLayer == null || npCover == null) return;
-        int accent = npCover.averageColor(0xFF1E1E1E);
-        android.graphics.drawable.GradientDrawable bg =
-                new android.graphics.drawable.GradientDrawable(
-                        android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                        new int[]{Ui.mix(0xFF121212, accent, 0.55f), 0xFF121212});
-        nowPlayingLayer.setBackground(bg);
+        if (npFrame == null) return;
+        Ui.Cover src = npBlurCover != null ? npBlurCover : npCover;
+        int accent = src == null ? 0xFF1E1E1E : src.averageColor(0xFF1E1E1E);
+        npFrame.setBackground(Ui.npGradient(this, accent));
     }
 
     private int darken(int color) {
@@ -4372,6 +4517,9 @@ public class MainActivity extends Activity {
     }
 
     private void buildLyricsTab(LinearLayout body) {
+        // #np-lyrics: linear-gradient(180deg, rgba(0,0,0,.15),
+        // rgba(0,0,0,.42)) radius 12
+        body.setBackground(Ui.lyricsGradient(this));
         lyricsBox = Ui.col(this);
         // #lyrics-container padding 28vh 16; pane gradien hitam .15->.42 radius12
         int vh = Math.round(getResources().getDisplayMetrics().heightPixels * 0.28f);
