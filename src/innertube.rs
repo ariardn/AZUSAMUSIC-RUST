@@ -1039,10 +1039,13 @@ fn try_stream_client(
 }
 
 /// Probe URL terpilih: Range awal 1 KiB + Range ekor bila contentLength
-/// diketahui. Lolos bila keduanya 200/206. Hanya dipakai jalur fallback
-/// (force / client cadangan): client pertama tidak di-probe supaya ketuk
-/// -> bunyi tidak membayar 2 request ekstra; bila URL-nya ditolak,
-/// MediaPlayer error dan UI retry sekali dengan force=true (probe penuh).
+/// diketahui, dijalankan paralel. Lolos bila keduanya 200/206.
+///
+/// WAJIB untuk semua client (v1.0.5, mengembalikan jaminan v1.0.2):
+/// optimasi v1.0.3 menyerahkan URL client pertama tanpa visitorData dan
+/// tanpa probe demi cepat; di VM URL itu lolos GET, tetapi di HP Ari
+/// semua lagu gagal diputar. URL hanya boleh masuk cache / diserahkan
+/// ke MediaPlayer sesudah terbukti benar-benar bisa di-GET.
 fn probe_stream(stream: &Value) -> bool {
     let Some(url) = stream.get("url").and_then(|u| u.as_str()) else {
         return false;
@@ -1051,24 +1054,27 @@ fn probe_stream(stream: &Value) -> bool {
         .get("userAgent")
         .and_then(|u| u.as_str())
         .unwrap_or("");
-    match http::probe_range(url, ua, "bytes=0-1023") {
-        Ok(200) | Ok(206) => {}
-        _ => return false,
-    }
     let len = stream.get("_contentLength").and_then(|l| {
         l.as_i64()
             .or_else(|| l.as_str().and_then(|s| s.parse().ok()))
     });
-    if let Some(len) = len {
-        if len > 2048 {
-            let range = format!("bytes={}-", len - 1024);
-            match http::probe_range(url, ua, &range) {
-                Ok(200) | Ok(206) => {}
-                _ => return false,
-            }
-        }
+    let tail_range = match len {
+        Some(len) if len > 2048 => Some(format!("bytes={}-", len - 1024)),
+        _ => None,
+    };
+    let head_ok = |url: &str, ua: &str| {
+        matches!(http::probe_range(url, ua, "bytes=0-1023"), Ok(200) | Ok(206))
+    };
+    match tail_range {
+        None => head_ok(url, ua),
+        Some(range) => std::thread::scope(|scope| {
+            let head = scope.spawn(|| head_ok(url, ua));
+            let tail = scope.spawn(|| {
+                matches!(http::probe_range(url, ua, &range), Ok(200) | Ok(206))
+            });
+            head.join().unwrap_or(false) && tail.join().unwrap_or(false)
+        }),
     }
-    true
 }
 
 // --- cache URL stream ---
@@ -1152,45 +1158,60 @@ pub fn stream(payload: &Value) -> Result<Value, String> {
             return Ok(cached);
         }
     }
-    // Panaskan cache fallback (guide visitorData + signatureTimestamp)
-    // di background selagi client pertama dicoba: jalur bahagia tidak
-    // menunggu keduanya, jalur fallback tinggal membaca cache.
-    std::thread::spawn(|| {
-        let _ = guide_visitor_data();
-        let _ = signature_timestamp();
-    });
-    let clients = stream_clients();
-    let mut guide_vd: Option<Option<String>> = None; // lazy, hanya fallback
+    // Jalur yang terbukti bunyi di HP (v1.0.2): visitorData SELALU
+    // dipakai dan URL SELALU di-probe sebelum diserahkan ke player.
+    // Kecepatan dipertahankan lewat cache URL ter-probe, prefetch lagu
+    // berikutnya, probe paralel, dan visitorData ter-cache 60 menit —
+    // bukan dengan melewatkan visitorData/probe.
+    //
+    // force=true (retry sesudah MediaPlayer menolak URL): bypass cache
+    // dan coba client LAIN dulu (VISIONOS 1.02, ANDROID_VR) sebelum
+    // mengulang client pertama, supaya retry tidak menghasilkan URL
+    // sejenis yang sama-sama ditolak player.
+    let mut clients = stream_clients();
+    if force && clients.len() > 1 {
+        clients.rotate_left(1);
+    }
+    let mut guide_vd: Option<Option<String>> = None; // lazy
     let mut last_err = "tidak ada client yang berhasil".to_string();
     let mut probe_ms: u64 = 0;
-    for (idx, def) in clients.iter().enumerate() {
-        // Urutan percobaan per client:
-        // 1) VISIONOS 1.04 tanpa visitorData dulu (terbukti jalan dan
-        //    menghemat 1 request); gagal -> ambil visitorData, coba lagi.
-        // 2) Client cadangan dengan guide visitorData (lazy).
+    for def in clients.iter() {
+        // Percobaan per client, urut dari yang paling terbukti:
+        // - VISIONOS 1.04 (resep NewPipe): visitorData visitor_id dulu,
+        //   lalu guide visitorData bila player/probe gagal.
+        // - Client cadangan: guide visitorData.
+        // Tanpa visitorData hanya sebagai usaha terakhir bila kedua
+        // sumber visitorData gagal diambil — dan tetap wajib probe.
         let mut attempts: Vec<Option<String>> = Vec::new();
         if def.new_pipe {
-            attempts.push(None);
+            if let Some(v) = newpipe_visitor_data(def) {
+                attempts.push(Some(v));
+            }
+            if guide_vd.is_none() {
+                guide_vd = Some(guide_visitor_data());
+            }
+            if let Some(v) = guide_vd.clone().flatten() {
+                if !attempts.iter().any(|a| a.as_deref() == Some(v.as_str())) {
+                    attempts.push(Some(v));
+                }
+            }
         } else {
             if guide_vd.is_none() {
                 guide_vd = Some(guide_visitor_data());
             }
-            attempts.push(guide_vd.clone().flatten());
+            if let Some(v) = guide_vd.clone().flatten() {
+                attempts.push(Some(v));
+            }
         }
-        let mut attempt_idx = 0;
-        while attempt_idx < attempts.len() {
-            let vd = attempts[attempt_idx].clone();
-            attempt_idx += 1;
+        if attempts.is_empty() {
+            attempts.push(None);
+        }
+        for vd in attempts {
             match try_stream_client(video_id, def, vd.as_deref(), hq) {
                 Ok(mut result) => {
-                    // Client pertama tanpa force: serahkan langsung ke
-                    // player (tanpa probe). Selain itu probe penuh.
-                    let need_probe = force || idx > 0;
                     let t_probe = Instant::now();
-                    let probed_ok = !need_probe || probe_stream(&result);
-                    if need_probe {
-                        probe_ms += t_probe.elapsed().as_millis() as u64;
-                    }
+                    let probed_ok = probe_stream(&result);
+                    probe_ms += t_probe.elapsed().as_millis() as u64;
                     if probed_ok {
                         if let Value::Object(map) = &mut result {
                             map.remove("_contentLength");
@@ -1201,6 +1222,7 @@ pub fn stream(payload: &Value) -> Result<Value, String> {
                                         "probeMs": probe_ms, "cached": false }),
                             );
                         }
+                        // Hanya URL ter-probe yang masuk cache.
                         stream_cache_put(video_id, hq, &result);
                         return Ok(result);
                     }
@@ -1211,19 +1233,23 @@ pub fn stream(payload: &Value) -> Result<Value, String> {
                 }
                 Err(e) => {
                     last_err = e;
-                    // VISIONOS tanpa visitor gagal: coba sekali lagi
-                    // dengan visitorData resep NewPipe sebelum menyerah
-                    // ke client cadangan.
-                    if def.new_pipe && vd.is_none() && attempt_idx >= attempts.len() {
-                        if let Some(v) = newpipe_visitor_data(def) {
-                            attempts.push(Some(v));
-                        }
-                    }
                 }
             }
         }
     }
     Err(format!("stream audio tidak tersedia: {last_err}"))
+}
+
+/// Buang URL stream dari cache (dipanggil UI saat MediaPlayer menolak
+/// URL yang diserahkan): URL mati tidak boleh disajikan lagi dari
+/// cache pada percobaan berikutnya.
+pub fn stream_forget(payload: &Value) -> Result<Value, String> {
+    let video_id = req_str(payload, "videoId")?;
+    if let Ok(mut guard) = STREAM_CACHE.lock() {
+        guard.remove(&(video_id.to_string(), false));
+        guard.remove(&(video_id.to_string(), true));
+    }
+    Ok(json!({ "forgotten": true }))
 }
 
 // --- lirik ---
@@ -1986,6 +2012,16 @@ mod tests {
         assert_eq!(pick_audio_format(&formats_hq, false).unwrap()["itag"], 140);
         // Tanpa mp4 sama sekali, Maks jatuh ke audio bitrate tertinggi.
         assert_eq!(pick_audio_format(&formats3, true).unwrap()["itag"], 251);
+    }
+
+    #[test]
+    fn stream_cache_forget_removes_dead_url() {
+        let vid = "abc123XYZ09";
+        stream_cache_put(vid, false, &json!({"url": "https://x/v?expire=9999999999"}));
+        assert!(stream_cache_get(vid, false).is_some());
+        let r = stream_forget(&json!({"videoId": vid})).unwrap();
+        assert_eq!(r["forgotten"], true);
+        assert!(stream_cache_get(vid, false).is_none());
     }
 
     #[test]

@@ -40,7 +40,7 @@ build-tools 35.0.0, NDK 27, JDK 17. Path SDK/NDK di `build-apk.sh` dan
 
 ```bash
 cargo test
-./build-apk.sh   # hasil: dist/azusa-music-rust-v1.0.4.apk
+./build-apk.sh   # hasil: dist/azusa-music-rust-v1.0.5.apk
 ```
 
 Package `id.web.ariardn.azusamusic`, minSdk 24, targetSdk 35, arm64-v8a.
@@ -75,3 +75,12 @@ wght 400;500;600;700;800;900, lisensi SIL OFL 1.1 di `android/font/OFL.txt`
 dan ikut di APK sebagai `assets/font/OFL.txt`). Dipakai static per bobot
 (instance dari variable font resmi, subset latin) supaya bobot persis di
 semua Android API >= 24, diterapkan ke semua teks UI/dialog/toast/input.
+
+Catatan v1.0.5 (2026-12-27): perbaikan regresi play v1.0.3/v1.0.4 (semua
+lagu gagal diputar di HP). Optimasi v1.0.3 menyerahkan URL client
+pertama tanpa visitorData dan tanpa probe; jalur itu lolos di VM tetapi
+ditolak di HP. Sekarang visitorData selalu dipakai dan URL selalu
+di-probe (Range awal+ekor paralel) sebelum diserahkan ke MediaPlayer
+atau masuk cache — jaminan jalur v1.0.2 yang terbukti bunyi. Cache URL
+ter-probe + prefetch lagu berikutnya tetap dipertahankan; URL yang
+ditolak player dibuang dari cache dan retry mencoba client lain dulu.
