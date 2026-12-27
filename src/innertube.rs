@@ -5,7 +5,8 @@
 use crate::http;
 use crate::parse::*;
 use serde_json::{json, Map, Value};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const YTM: &str = "https://music.youtube.com/youtubei/v1";
@@ -749,14 +750,32 @@ fn stream_clients() -> Vec<StreamClient> {
     ]
 }
 
-type VisitorCache = Mutex<Option<(String, Instant)>>;
+/// (nilai, diambil-pada monotonic, diambil-pada epoch ms). Epoch ikut
+/// disimpan supaya Java bisa mempersistensikan visitorData antar
+/// restart aplikasi dan core tetap tahu umurnya (TTL tidak memanjang
+/// tiap disimpan ulang).
+type VisitorCache = Mutex<Option<(String, Instant, i64)>>;
 static GUIDE_VISITOR: VisitorCache = Mutex::new(None);
 static NEWPIPE_VISITOR: VisitorCache = Mutex::new(None);
+// Kunci fetch: balapan client tidak boleh mengambil visitorData yang
+// sama dua kali bersamaan.
+static GUIDE_FETCH_LOCK: Mutex<()> = Mutex::new(());
+static NEWPIPE_FETCH_LOCK: Mutex<()> = Mutex::new(());
+static STS_FETCH_LOCK: Mutex<()> = Mutex::new(());
+
+const VISITOR_TTL_SECS: u64 = 60 * 60;
+
+fn epoch_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
 
 fn cache_get(cache: &VisitorCache) -> Option<String> {
     let guard = cache.lock().ok()?;
-    let (v, t) = guard.as_ref()?;
-    if t.elapsed() < Duration::from_secs(60 * 60) {
+    let (v, t, _) = guard.as_ref()?;
+    if t.elapsed() < Duration::from_secs(VISITOR_TTL_SECS) {
         Some(v.clone())
     } else {
         None
@@ -765,12 +784,152 @@ fn cache_get(cache: &VisitorCache) -> Option<String> {
 
 fn cache_put(cache: &VisitorCache, v: &str) {
     if let Ok(mut guard) = cache.lock() {
-        *guard = Some((v.to_string(), Instant::now()));
+        *guard = Some((v.to_string(), Instant::now(), epoch_ms()));
+    }
+}
+
+/// Tanam visitorData/signatureTimestamp hasil persistensi Java bila
+/// umurnya masih dalam TTL dan cache core belum punya yang lebih baru.
+fn seed_visitor(payload: &Value) {
+    let Some(vis) = payload.get("visitor") else {
+        return;
+    };
+    let now = epoch_ms();
+    let seed = |cache: &VisitorCache, key: &str, at_key: &str| {
+        let (Some(v), Some(at)) = (
+            vis.get(key).and_then(|v| v.as_str()),
+            vis.get(at_key).and_then(|v| v.as_i64()),
+        ) else {
+            return;
+        };
+        let age_ms = now - at;
+        if v.is_empty() || age_ms < 0 || age_ms > (VISITOR_TTL_SECS as i64) * 1000 {
+            return;
+        }
+        if let Ok(mut guard) = cache.lock() {
+            let newer = guard
+                .as_ref()
+                .map(|(_, _, cached_at)| *cached_at >= at)
+                .unwrap_or(false);
+            if !newer {
+                let back = Duration::from_millis(age_ms as u64);
+                *guard = Some((
+                    v.to_string(),
+                    Instant::now().checked_sub(back).unwrap_or_else(Instant::now),
+                    at,
+                ));
+            }
+        }
+    };
+    seed(&NEWPIPE_VISITOR, "newpipe", "newpipeAtMs");
+    seed(&GUIDE_VISITOR, "guide", "guideAtMs");
+    if let (Some(sts), Some(at)) = (
+        vis.get("sts").and_then(|v| v.as_i64()),
+        vis.get("stsAtMs").and_then(|v| v.as_i64()),
+    ) {
+        let age_ms = now - at;
+        if sts > 0 && (0..=6 * 3600 * 1000).contains(&age_ms) {
+            if let Ok(mut guard) = STS_CACHE.lock() {
+                let newer = guard
+                    .as_ref()
+                    .map(|(_, _, cached_at)| *cached_at >= at)
+                    .unwrap_or(false);
+                if !newer {
+                    let back = Duration::from_millis(age_ms as u64);
+                    *guard = Some((
+                        sts,
+                        Instant::now().checked_sub(back).unwrap_or_else(Instant::now),
+                        at,
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// Snapshot visitorData/STS yang masih segar untuk dipersistensikan
+/// Java (SharedPreferences), lengkap dengan epoch ambilnya.
+fn visitor_snapshot() -> Value {
+    let now = epoch_ms();
+    let mut out = Map::new();
+    let mut add = |cache: &VisitorCache, key: &str, at_key: &str| {
+        if let Ok(guard) = cache.lock() {
+            if let Some((v, _, at)) = guard.as_ref() {
+                if now - at <= (VISITOR_TTL_SECS as i64) * 1000 {
+                    out.insert(key.into(), json!(v));
+                    out.insert(at_key.into(), json!(at));
+                }
+            }
+        }
+    };
+    add(&NEWPIPE_VISITOR, "newpipe", "newpipeAtMs");
+    add(&GUIDE_VISITOR, "guide", "guideAtMs");
+    if let Ok(guard) = STS_CACHE.lock() {
+        if let Some((sts, _, at)) = *guard {
+            if now - at <= 6 * 3600 * 1000 {
+                out.insert("sts".into(), json!(sts));
+                out.insert("stsAtMs".into(), json!(at));
+            }
+        }
+    }
+    Value::Object(out)
+}
+
+/// Panaskan visitorData (dua sumber) + signatureTimestamp paralel di
+/// background saat aplikasi dibuka, supaya tap pertama tidak membayar
+/// request itu. Mengembalikan snapshot untuk dipersistensikan Java.
+pub fn stream_warm(payload: &Value) -> Result<Value, String> {
+    seed_visitor(payload);
+    let clients = stream_clients();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            if let Some(def) = clients.iter().find(|c| c.new_pipe) {
+                let _ = newpipe_visitor_data(def);
+            }
+        });
+        scope.spawn(|| {
+            let _ = guide_visitor_data();
+        });
+        scope.spawn(|| {
+            let _ = signature_timestamp();
+        });
+    });
+    Ok(visitor_snapshot())
+}
+
+// Token resolve yang dibatalkan UI (tap lagu lain saat loading):
+// balapan client memeriksa set ini sebelum player/probe dan berhenti.
+static CANCELLED_TOKENS: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::collections::HashSet::new()));
+
+pub fn stream_cancel(payload: &Value) -> Result<Value, String> {
+    if let Some(token) = payload.get("cancelToken").and_then(|v| v.as_str()) {
+        if let Ok(mut guard) = CANCELLED_TOKENS.lock() {
+            if guard.len() > 128 {
+                guard.clear();
+            }
+            guard.insert(token.to_string());
+        }
+    }
+    Ok(json!({ "cancelled": true }))
+}
+
+fn token_cancelled(token: Option<&str>) -> bool {
+    match token {
+        Some(t) => CANCELLED_TOKENS
+            .lock()
+            .map(|g| g.contains(t))
+            .unwrap_or(false),
+        None => false,
     }
 }
 
 /// visitorData dari guide WEB_REMIX, cache 60 menit.
 fn guide_visitor_data() -> Option<String> {
+    if let Some(v) = cache_get(&GUIDE_VISITOR) {
+        return Some(v);
+    }
+    let _fetch = GUIDE_FETCH_LOCK.lock().ok()?;
     if let Some(v) = cache_get(&GUIDE_VISITOR) {
         return Some(v);
     }
@@ -786,6 +945,10 @@ fn guide_visitor_data() -> Option<String> {
 
 /// visitorData resep NewPipe: endpoint visitor_id dengan UA visionOS.
 fn newpipe_visitor_data(def: &StreamClient) -> Option<String> {
+    if let Some(v) = cache_get(&NEWPIPE_VISITOR) {
+        return Some(v);
+    }
+    let _fetch = NEWPIPE_FETCH_LOCK.lock().ok()?;
     if let Some(v) = cache_get(&NEWPIPE_VISITOR) {
         return Some(v);
     }
@@ -839,16 +1002,31 @@ pub fn random_token(n: usize) -> String {
         .collect()
 }
 
-static STS_CACHE: Mutex<Option<(i64, Instant)>> = Mutex::new(None);
+static STS_CACHE: Mutex<Option<(i64, Instant, i64)>> = Mutex::new(None);
 
 /// signatureTimestamp player JS terkini (scrape halaman watch, cache 6
 /// jam, fallback 20802 seperti server.js).
 fn signature_timestamp() -> i64 {
-    if let Ok(guard) = STS_CACHE.lock() {
-        if let Some((v, t)) = *guard {
+    let cached = |guard: &Option<(i64, Instant, i64)>| -> Option<i64> {
+        guard.and_then(|(v, t, _)| {
             if t.elapsed() < Duration::from_secs(6 * 3600) {
-                return v;
+                Some(v)
+            } else {
+                None
             }
+        })
+    };
+    if let Ok(guard) = STS_CACHE.lock() {
+        if let Some(v) = cached(&guard) {
+            return v;
+        }
+    }
+    // Satu scrape saja walau balapan client memintanya bersamaan;
+    // pemanasan saat aplikasi dibuka membuat jalur ini jarang di tap.
+    let _fetch = STS_FETCH_LOCK.lock();
+    if let Ok(guard) = STS_CACHE.lock() {
+        if let Some(v) = cached(&guard) {
+            return v;
         }
     }
     let mut sts: i64 = 20802;
@@ -876,7 +1054,7 @@ fn signature_timestamp() -> i64 {
         sts = v;
     }
     if let Ok(mut guard) = STS_CACHE.lock() {
-        *guard = Some((sts, Instant::now()));
+        *guard = Some((sts, Instant::now(), epoch_ms()));
     }
     sts
 }
@@ -1038,7 +1216,7 @@ fn try_stream_client(
     }))
 }
 
-/// Probe URL terpilih: Range awal 1 KiB + Range ekor bila contentLength
+/// Probe URL terpilih: Range awal 512 B + Range ekor 512 B bila contentLength
 /// diketahui, dijalankan paralel. Lolos bila keduanya 200/206.
 ///
 /// WAJIB untuk semua client (v1.0.5, mengembalikan jaminan v1.0.2):
@@ -1059,12 +1237,14 @@ fn probe_stream(stream: &Value) -> bool {
             .or_else(|| l.as_str().and_then(|s| s.parse().ok()))
     });
     let tail_range = match len {
-        Some(len) if len > 2048 => Some(format!("bytes={}-", len - 1024)),
+        Some(len) if len > 1024 => Some(format!("bytes={}-{}", len - 512, len - 1)),
         _ => None,
     };
     let head_ok = |url: &str, ua: &str| {
-        matches!(http::probe_range(url, ua, "bytes=0-1023"), Ok(200) | Ok(206))
+        matches!(http::probe_range(url, ua, "bytes=0-511"), Ok(200) | Ok(206))
     };
+    // Paralel: terukur lebih cepat daripada berurutan di VM (koneksi
+    // tidak bisa dipakai ulang karena body probe tidak dibaca).
     match tail_range {
         None => head_ok(url, ua),
         Some(range) => std::thread::scope(|scope| {
@@ -1142,9 +1322,14 @@ pub fn stream(payload: &Value) -> Result<Value, String> {
     let hq = payload.get("hq").and_then(|v| v.as_bool()).unwrap_or(false)
         || payload.get("yt_hq").and_then(|v| v.as_bool()).unwrap_or(false)
         || payload.get("quality").and_then(|v| v.as_str()) == Some("max");
-    // force=true: retry sesudah MediaPlayer error — bypass cache dan
-    // probe penuh tiap client sebelum URL diserahkan ke player.
+    // force=true: retry sesudah MediaPlayer error — bypass cache.
     let force = payload.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+    // visitorData persisten dari Java ditanam sebelum apa pun.
+    seed_visitor(payload);
+    let cancel_token = payload
+        .get("cancelToken")
+        .and_then(|v| v.as_str())
+        .map(|t| t.to_string());
     if !force {
         if let Some(mut cached) = stream_cache_get(video_id, hq) {
             if let Value::Object(map) = &mut cached {
@@ -1154,89 +1339,117 @@ pub fn stream(payload: &Value) -> Result<Value, String> {
                     json!({ "resolveMs": t_start.elapsed().as_millis() as u64,
                             "probeMs": 0, "cached": true }),
                 );
+                map.insert("_visitor".into(), visitor_snapshot());
             }
             return Ok(cached);
         }
     }
-    // Jalur yang terbukti bunyi di HP (v1.0.2): visitorData SELALU
-    // dipakai dan URL SELALU di-probe sebelum diserahkan ke player.
-    // Kecepatan dipertahankan lewat cache URL ter-probe, prefetch lagu
-    // berikutnya, probe paralel, dan visitorData ter-cache 60 menit —
-    // bukan dengan melewatkan visitorData/probe.
-    //
-    // force=true (retry sesudah MediaPlayer menolak URL): bypass cache
-    // dan coba client LAIN dulu (VISIONOS 1.02, ANDROID_VR) sebelum
-    // mengulang client pertama, supaya retry tidak menghasilkan URL
-    // sejenis yang sama-sama ditolak player.
+    // Jaminan v1.0.5 TIDAK dilonggarkan: visitorData selalu dipakai
+    // (tanpa visitorData hanya bila kedua sumbernya gagal diambil) dan
+    // URL selalu di-probe sebelum diserahkan ke player / masuk cache.
+    // Yang berubah di v1.0.6: client tidak lagi dicoba BERURUTAN
+    // (client lambat/gagal memblokir client berikutnya sampai timeout,
+    // terukur 11-16 detik di VM), melainkan balapan staggered —
+    // client pertama jalan seketika, cadangan menyusul 600/1200 ms
+    // kemudian bila belum ada pemenang; yang pertama lolos probe
+    // menang, sisanya berhenti sebelum probe. force=true membalik
+    // urutan stagger (client lain dulu) seperti v1.0.5.
     let mut clients = stream_clients();
     if force && clients.len() > 1 {
         clients.rotate_left(1);
     }
-    let mut guide_vd: Option<Option<String>> = None; // lazy
-    let mut last_err = "tidak ada client yang berhasil".to_string();
-    let mut probe_ms: u64 = 0;
-    for def in clients.iter() {
-        // Percobaan per client, urut dari yang paling terbukti:
-        // - VISIONOS 1.04 (resep NewPipe): visitorData visitor_id dulu,
-        //   lalu guide visitorData bila player/probe gagal.
-        // - Client cadangan: guide visitorData.
-        // Tanpa visitorData hanya sebagai usaha terakhir bila kedua
-        // sumber visitorData gagal diambil — dan tetap wajib probe.
-        let mut attempts: Vec<Option<String>> = Vec::new();
-        if def.new_pipe {
-            if let Some(v) = newpipe_visitor_data(def) {
-                attempts.push(Some(v));
+    let n_clients = clients.len();
+    let done = Arc::new(AtomicBool::new(false));
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(Value, u64), String>>();
+    for (i, def) in clients.into_iter().enumerate() {
+        let tx = tx.clone();
+        let done = Arc::clone(&done);
+        let video_id = video_id.to_string();
+        let cancel_token = cancel_token.clone();
+        std::thread::spawn(move || {
+            // Stagger: beri client yang lebih terbukti kesempatan
+            // menang sendirian tanpa berebut jaringan.
+            if i > 0 {
+                std::thread::sleep(Duration::from_millis(600 * i as u64));
             }
-            if guide_vd.is_none() {
-                guide_vd = Some(guide_visitor_data());
+            if done.load(Ordering::Relaxed) || token_cancelled(cancel_token.as_deref()) {
+                return;
             }
-            if let Some(v) = guide_vd.clone().flatten() {
-                if !attempts.iter().any(|a| a.as_deref() == Some(v.as_str())) {
-                    attempts.push(Some(v));
-                }
+            // visitorData per resep client, jatuh ke sumber lain bila
+            // sumber utamanya gagal; None hanya usaha terakhir.
+            let vd = if def.new_pipe {
+                newpipe_visitor_data(&def).or_else(guide_visitor_data)
+            } else {
+                guide_visitor_data().or_else(|| {
+                    let clients = stream_clients();
+                    clients
+                        .iter()
+                        .find(|c| c.new_pipe)
+                        .and_then(newpipe_visitor_data)
+                })
+            };
+            if done.load(Ordering::Relaxed) || token_cancelled(cancel_token.as_deref()) {
+                return;
             }
-        } else {
-            if guide_vd.is_none() {
-                guide_vd = Some(guide_visitor_data());
-            }
-            if let Some(v) = guide_vd.clone().flatten() {
-                attempts.push(Some(v));
-            }
-        }
-        if attempts.is_empty() {
-            attempts.push(None);
-        }
-        for vd in attempts {
-            match try_stream_client(video_id, def, vd.as_deref(), hq) {
-                Ok(mut result) => {
-                    let t_probe = Instant::now();
-                    let probed_ok = probe_stream(&result);
-                    probe_ms += t_probe.elapsed().as_millis() as u64;
-                    if probed_ok {
-                        if let Value::Object(map) = &mut result {
-                            map.remove("_contentLength");
-                            map.insert("cached".into(), json!(false));
-                            map.insert(
-                                "_timing".into(),
-                                json!({ "resolveMs": t_start.elapsed().as_millis() as u64,
-                                        "probeMs": probe_ms, "cached": false }),
-                            );
-                        }
-                        // Hanya URL ter-probe yang masuk cache.
-                        stream_cache_put(video_id, hq, &result);
-                        return Ok(result);
+            let outcome = try_stream_client(&video_id, &def, vd.as_deref(), hq)
+                .and_then(|result| {
+                    if done.load(Ordering::Relaxed)
+                        || token_cancelled(cancel_token.as_deref())
+                    {
+                        return Err("dibatalkan".to_string());
                     }
-                    last_err = format!(
-                        "probe stream gagal untuk client {} (URL ditolak server)",
-                        def.name
+                    let t_probe = Instant::now();
+                    if probe_stream(&result) {
+                        Ok((result, t_probe.elapsed().as_millis() as u64))
+                    } else {
+                        Err(format!(
+                            "probe stream gagal untuk client {} (URL ditolak server)",
+                            def.name
+                        ))
+                    }
+                });
+            let _ = tx.send(outcome);
+        });
+    }
+    drop(tx);
+    let mut last_err = "tidak ada client yang berhasil".to_string();
+    let mut failures = 0usize;
+    loop {
+        if token_cancelled(cancel_token.as_deref()) {
+            done.store(true, Ordering::Relaxed);
+            return Err("dibatalkan".into());
+        }
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(Ok((mut result, probe_ms))) => {
+                done.store(true, Ordering::Relaxed);
+                if let Value::Object(map) = &mut result {
+                    map.remove("_contentLength");
+                    map.insert("cached".into(), json!(false));
+                    map.insert(
+                        "_timing".into(),
+                        json!({ "resolveMs": t_start.elapsed().as_millis() as u64,
+                                "probeMs": probe_ms, "cached": false }),
                     );
+                    map.insert("_visitor".into(), visitor_snapshot());
                 }
-                Err(e) => {
+                // Hanya URL ter-probe yang masuk cache.
+                stream_cache_put(video_id, hq, &result);
+                return Ok(result);
+            }
+            Ok(Err(e)) => {
+                failures += 1;
+                if e != "dibatalkan" {
                     last_err = e;
                 }
+                if failures >= n_clients {
+                    break;
+                }
             }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
+    done.store(true, Ordering::Relaxed);
     Err(format!("stream audio tidak tersedia: {last_err}"))
 }
 
@@ -1477,6 +1690,37 @@ fn extract_ytm_lyrics(d: &Value) -> Option<String> {
     None
 }
 
+/// Parse LRC "[mm:ss.xx] teks" -> (ms, teks), urutan apa adanya.
+/// Baris tanpa stamp valid dilewati; teks kosong jadi "♪" (sama
+/// seperti perilaku UI sebelumnya).
+pub fn parse_lrc(lrc: &str) -> Vec<(i64, String)> {
+    let mut out = Vec::new();
+    for raw in lrc.split('\n') {
+        let line = raw.trim();
+        if !line.starts_with('[') {
+            continue;
+        }
+        let Some(close) = line.find(']') else { continue };
+        let stamp = &line[1..close];
+        let text = line[close + 1..].trim();
+        let Some((min, sec)) = stamp.split_once(':') else {
+            continue;
+        };
+        let (Ok(min), Ok(sec)) = (
+            min.trim().parse::<i64>(),
+            sec.trim().parse::<f64>(),
+        ) else {
+            continue;
+        };
+        if min < 0 || sec < 0.0 {
+            continue;
+        }
+        let ms = min * 60000 + (sec * 1000.0) as i64;
+        out.push((ms, if text.is_empty() { "♪".to_string() } else { text.to_string() }));
+    }
+    out
+}
+
 pub fn lyrics(payload: &Value) -> Result<Value, String> {
     let title = opt_str(payload, "title").unwrap_or("");
     let artist = opt_str(payload, "artist").unwrap_or("");
@@ -1595,7 +1839,16 @@ pub fn lyrics(payload: &Value) -> Result<Value, String> {
         }
     }
 
-    Ok(json!({ "synced": synced, "plain": plain, "source": source }))
+    // Baris lirik tersinkron di-parse di core (aturan arsitektur:
+    // Java hanya tampilan); UI tinggal membuat TextView per baris.
+    let lines: Vec<Value> = synced
+        .as_deref()
+        .map(parse_lrc)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(t, text)| json!({ "t": t, "text": text }))
+        .collect();
+    Ok(json!({ "synced": synced, "plain": plain, "source": source, "lines": lines }))
 }
 
 // --- resolve link ---
@@ -2022,6 +2275,38 @@ mod tests {
         let r = stream_forget(&json!({"videoId": vid})).unwrap();
         assert_eq!(r["forgotten"], true);
         assert!(stream_cache_get(vid, false).is_none());
+    }
+
+    #[test]
+    fn parse_lrc_lines() {
+        let lines = parse_lrc("[00:01.50] halo\n[ti:Judul]\nbukan lirik\n[01:02] \n[xx:yy] z");
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0], (1500, "halo".to_string()));
+        assert_eq!(lines[1], (62000, "♪".to_string()));
+    }
+
+    #[test]
+    fn visitor_seed_respects_ttl_and_cancel_token() {
+        let now = epoch_ms();
+        // Kedaluwarsa (>60 menit) tidak ditanam.
+        seed_visitor(&json!({"visitor": {
+            "guide": "vd-lama", "guideAtMs": now - 61 * 60 * 1000
+        }}));
+        assert_ne!(cache_get(&GUIDE_VISITOR).as_deref(), Some("vd-lama"));
+        // Segar ditanam dan muncul di snapshot dengan epoch aslinya.
+        seed_visitor(&json!({"visitor": {
+            "guide": "vd-segar", "guideAtMs": now - 60 * 1000
+        }}));
+        assert_eq!(cache_get(&GUIDE_VISITOR).as_deref(), Some("vd-segar"));
+        let snap = visitor_snapshot();
+        assert_eq!(snap["guide"], "vd-segar");
+        assert_eq!(snap["guideAtMs"], now - 60 * 1000);
+        // Token batal dikenali, token lain tidak.
+        assert!(!token_cancelled(Some("tok-uji-106")));
+        stream_cancel(&json!({"cancelToken": "tok-uji-106"})).unwrap();
+        assert!(token_cancelled(Some("tok-uji-106")));
+        assert!(!token_cancelled(Some("tok-lain")));
+        assert!(!token_cancelled(None));
     }
 
     #[test]

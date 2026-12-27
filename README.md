@@ -40,7 +40,7 @@ build-tools 35.0.0, NDK 27, JDK 17. Path SDK/NDK di `build-apk.sh` dan
 
 ```bash
 cargo test
-./build-apk.sh   # hasil: dist/azusa-music-rust-v1.0.5.apk
+./build-apk.sh   # hasil: dist/azusa-music-rust-v1.0.6.apk
 ```
 
 Package `id.web.ariardn.azusamusic`, minSdk 24, targetSdk 35, arm64-v8a.
@@ -84,3 +84,42 @@ di-probe (Range awal+ekor paralel) sebelum diserahkan ke MediaPlayer
 atau masuk cache — jaminan jalur v1.0.2 yang terbukti bunyi. Cache URL
 ter-probe + prefetch lagu berikutnya tetap dipertahankan; URL yang
 ditolak player dibuang dari cache dan retry mencoba client lain dulu.
+
+Catatan v1.0.6 (2026-12-27): play bunyi lagi tapi lama banget dan harus
+dipencet berkali-kali. Penyebab di kode: tap berulang memulai resolve
+paralel baru tiap tap (generation hanya membuang hasil), client stream
+dicoba berurutan sampai timeout, visitorData/signatureTimestamp tidak
+persisten antar restart dan tidak dipanaskan, radio/SponsorBlock ikut
+berebut jaringan sebelum bunyi, dan tidak ada indikator loading.
+Perbaikan TANPA melonggarkan jaminan v1.0.5 (visitorData selalu dipakai,
+URL selalu di-probe sebelum ke player/cache): balapan client staggered
+(0/600/1200 ms, yang pertama lolos probe menang), dedupe tap lagu yang
+sedang loading + spinner miniplayer seketika, tap lagu lain membatalkan
+resolve lama di core (streamCancel), visitorData/STS dipersistensikan
+Java sebagai snapshot dan dipanaskan core saat aplikasi dibuka
+(streamWarm), probe 512 B awal+ekor paralel tanpa membaca body, radio
+ditunda 3 detik dan SponsorBlock sesudah prepared, prefetch lagu
+berikutnya tetap sesudah prepared dan next memakai cache URL ter-probe.
+
+Aturan arsitektur (Ari, 2026-12-27): Java hanya tampilan + player/service
+yang wajib native Android; semua logika/mesin di Rust core. Sudah di
+Rust: InnerTube katalog+parser, resolve stream (balapan client, probe,
+cache, prefetch, cancel), visitorData/STS, lirik (termasuk parse LRC
+`lines`), SponsorBlock, impor playlist, unduhan, Supabase auth/REST.
+Tetap Java karena platform: UI programmatic, MediaPlayer/MediaSession/
+foreground service/notifikasi/audio focus, Bitmap cover + warna dominan
+(piksel native; mengirimnya ke Rust via JSON lebih mahal, hasilnya
+di-cache per bitmap), SharedPreferences. Utang berikutnya (belum
+dipindah, jangan diam-diam ditinggal): logika antrean/radio/shuffle/
+repeat dan model library/sinkron di MainActivity/Store.java, parsing
+JSON model UI (songsFromQueue dkk), format durasi/waktu, dan serialisasi
+persistensi lokal — dipindah bertahap ke core dengan state di Rust,
+bukan sekadar memindahkan fungsi murni lewat JNI JSON yang justru
+menambah overhead. Audit v1.0.6: jalur tap didominasi jaringan
+(resolve+probe detik-an terukur di VM), kerja Java per tap milidetik;
+yang diperbaiki di Java adalah jank main-thread (save() penuh dua kali
+per tap -> save parsial, ikon miniplayer dibuat ulang tiap refresh ->
+di-cache, averageColor dihitung ulang -> di-cache per bitmap, cover
+di-load ulang -> guard URL sama). Ticker progress 500 ms tidak memakai
+JNI sama sekali (posisi MediaPlayer langsung), jadi tidak ada overhead
+jembatan di jalur sering.

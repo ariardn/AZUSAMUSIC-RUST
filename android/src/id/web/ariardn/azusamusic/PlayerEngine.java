@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -128,6 +129,11 @@ public final class PlayerEngine {
     // berikutnya tidak boleh berebut jaringan dengan lagu yang sedang
     // ditunggu bunyinya.
     private String pendingPrefetchVideoId;
+    // Token resolve berjalan: tap lagu lain membatalkannya di core
+    // (streamCancel) supaya balapan client lama berhenti, bukan
+    // berebut jaringan dengan lagu baru.
+    private String resolveToken;
+    private boolean warmed = false;
     private final List<double[]> sponsorSegments = new ArrayList<double[]>();
     private boolean sponsorSegmentsLoaded = false;
 
@@ -241,6 +247,64 @@ public final class PlayerEngine {
         playInternal(videoId, title, artist, coverUrl, false);
     }
 
+    /** Sedang resolve/buffering lagu yang diminta bunyi. */
+    public boolean isLoading() {
+        return player != null && !prepared && wantPlaying;
+    }
+
+    /**
+     * Panaskan visitorData + signatureTimestamp di core (background,
+     * sekali per proses) saat aplikasi dibuka, dan persistensikan
+     * snapshot-nya supaya restart berikutnya tap pertama tidak
+     * membayar request visitorData lagi. Java hanya menyimpan string
+     * snapshot; TTL/logika di core Rust.
+     */
+    public void warmStream() {
+        if (warmed) return;
+        warmed = true;
+        JSONObject payload = new JSONObject();
+        try {
+            JSONObject vis = visitorSeed();
+            if (vis != null) payload.put("visitor", vis);
+        } catch (Exception ignored) {
+        }
+        Core.callAsync("streamWarm", payload, new Core.Callback() {
+            @Override public void onOk(JSONObject data) {
+                persistVisitor(data);
+                Log.i(TAG, "streamWarm ok");
+            }
+            @Override public void onError(String message) {
+                warmed = false;
+            }
+        });
+    }
+
+    private JSONObject visitorSeed() {
+        try {
+            String raw = ctx.getSharedPreferences("azusa", Context.MODE_PRIVATE)
+                    .getString("visitor", "");
+            return raw == null || raw.isEmpty() ? null : new JSONObject(raw);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void persistVisitor(JSONObject snapshot) {
+        if (snapshot == null || snapshot.length() == 0) return;
+        SharedPreferences.Editor e =
+                ctx.getSharedPreferences("azusa", Context.MODE_PRIVATE).edit();
+        e.putString("visitor", snapshot.toString());
+        e.apply();
+    }
+
+    private void putVisitorSeed(JSONObject payload) {
+        try {
+            JSONObject vis = visitorSeed();
+            if (vis != null) payload.put("visitor", vis);
+        } catch (Exception ignored) {
+        }
+    }
+
     /**
      * Panaskan cache URL stream core untuk lagu berikutnya (resolve di
      * background, hasil dibuang — core menyimpan URL-nya). Saat lagu itu
@@ -265,9 +329,11 @@ public final class PlayerEngine {
             payload.put("hq", highQuality);
         } catch (Exception ignored) {
         }
+        putVisitorSeed(payload);
         Core.callAsync("stream", payload, new Core.Callback() {
             @Override public void onOk(JSONObject data) {
                 prefetching.remove(videoId);
+                persistVisitor(data.optJSONObject("_visitor"));
                 Log.i(TAG, "prefetch ok " + videoId
                         + " cached=" + data.optBoolean("cached"));
             }
@@ -300,11 +366,29 @@ public final class PlayerEngine {
             });
             return;
         }
+        // Dedupe: tap lagu yang sama saat masih loading tidak memulai
+        // resolve baru (dulu tiap tap = resolve paralel baru yang
+        // berebut jaringan, makin dipencet makin lama).
+        if (!force && videoId != null && videoId.equals(currentVideoId)
+                && isLoading()) {
+            notifyStateChanged();
+            return;
+        }
+        // Batalkan resolve lagu sebelumnya di core.
+        if (resolveToken != null && isLoading()) {
+            JSONObject cancel = new JSONObject();
+            try { cancel.put("cancelToken", resolveToken); } catch (Exception ignored) {}
+            Core.callAsync("streamCancel", cancel, new Core.Callback() {
+                @Override public void onOk(JSONObject data) {}
+                @Override public void onError(String message) {}
+            });
+        }
         if (!force) {
             playTapMs = SystemClock.uptimeMillis();
             retriedForce = false;
         }
         final int gen = ++generation;
+        resolveToken = "g" + gen + "-" + SystemClock.uptimeMillis();
         currentVideoId = videoId;
         currentTitle = title;
         currentArtist = artist;
@@ -368,6 +452,11 @@ public final class PlayerEngine {
                 updatePlaybackState();
                 refreshNotification();
                 notifyStateChanged();
+                // SponsorBlock menyusul sesudah bunyi, tidak berebut
+                // jaringan dengan resolve/prepare.
+                if (sponsorBlockEnabled) {
+                    fetchSponsorSegments(gen, videoId);
+                }
             }
         });
         player.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
@@ -429,8 +518,10 @@ public final class PlayerEngine {
             payload.put("video_id", videoId);
             payload.put("hq", highQuality);
             if (force) payload.put("force", true);
+            payload.put("cancelToken", resolveToken);
         } catch (Exception ignored) {
         }
+        putVisitorSeed(payload);
         Core.callAsync("stream", payload, new Core.Callback() {
             @Override
             public void onOk(JSONObject data) {
@@ -438,6 +529,7 @@ public final class PlayerEngine {
                     return; // lagu sudah diganti user
                 }
                 resolveDoneMs = SystemClock.uptimeMillis();
+                persistVisitor(data.optJSONObject("_visitor"));
                 JSONObject timing = data.optJSONObject("_timing");
                 Log.i(TAG, "timing tapToUrlMs=" + (resolveDoneMs - playTapMs)
                         + " resolveMs=" + (timing == null ? -1
@@ -492,10 +584,6 @@ public final class PlayerEngine {
             }
         });
 
-        // 3) Segmen SponsorBlock (best-effort, error diabaikan).
-        if (sponsorBlockEnabled) {
-            fetchSponsorSegments(gen, videoId);
-        }
     }
 
     /** Putar ulang dari posisi tertentu (mis. ganti kualitas stream). */

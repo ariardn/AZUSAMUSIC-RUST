@@ -305,6 +305,16 @@ public final class Store {
         for (SavedItem s : saved) sav.put(s.toJson());
         e.putString("sav", sav.toString());
         e.putString("hist", songsJson(history).toString());
+        e.putString("stats", statsJson());
+        JSONArray sr = new JSONArray();
+        for (String q : searchRecents) sr.put(q);
+        e.putString("srec", sr.toString());
+        e.putString("qstate", queueState == null ? "" : queueState.toString());
+        e.apply();
+    }
+
+
+    private String statsJson() {
         try {
             JSONObject st = new JSONObject();
             st.put("totalPlays", totalPlays); st.put("totalMinutes", totalMinutes);
@@ -324,12 +334,26 @@ public final class Store {
             for (Map.Entry<String, Long> en : statLast.entrySet())
                 last.put(en.getKey(), en.getValue().longValue());
             st.put("last", last);
-            e.putString("stats", st.toString());
-        } catch (Exception ignored) {}
-        JSONArray sr = new JSONArray();
-        for (String q : searchRecents) sr.put(q);
-        e.putString("srec", sr.toString());
-        e.putString("qstate", queueState == null ? "" : queueState.toString());
+            return st.toString();
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    /**
+     * Simpan hanya kunci yang berubah. Jalur tap lagu dulu memanggil
+     * save() penuh (serialisasi semua library di main thread) dua kali
+     * per tap; sekarang recordPlay/persistQueue hanya menulis
+     * hist+stats / qstate.
+     */
+    public void savePartial(String... keys) {
+        SharedPreferences.Editor e = prefs.edit();
+        for (String k : keys) {
+            if ("hist".equals(k)) e.putString("hist", songsJson(history).toString());
+            else if ("stats".equals(k)) e.putString("stats", statsJson());
+            else if ("qstate".equals(k))
+                e.putString("qstate", queueState == null ? "" : queueState.toString());
+        }
         e.apply();
     }
 
@@ -398,7 +422,7 @@ public final class Store {
             statSecs.put(song.videoId, (sc == null ? 0L : sc) + durationMs / 1000L);
         }
         statLast.put(song.videoId, System.currentTimeMillis());
-        save();
+        savePartial("hist", "stats");
         pushHistory(song);
     }
     public void clearHistory() {

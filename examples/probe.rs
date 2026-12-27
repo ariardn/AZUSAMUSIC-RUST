@@ -10,8 +10,29 @@ fn main() {
 
     // Argumen opsional videoId: langsung uji stream saja (berguna bila
     // katalog sedang 403 dari IP ini tapi endpoint player masih jalan).
-    if let Some(video_id) = std::env::args().nth(1) {
-        print_stream(&video_id);
+    // "warm <videoId>...": streamWarm dulu (seperti aplikasi dibuka),
+    // lalu stream tiap videoId dalam satu proses (visitor hangat,
+    // cache stream dingin per lagu) untuk ukur tap->URL.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(|a| a.as_str()) == Some("warm") {
+        let t = std::time::Instant::now();
+        let snap = call("streamWarm", &json!({})).expect("streamWarm");
+        println!(
+            "streamWarm: {} ms, kunci snapshot: {}",
+            t.elapsed().as_millis(),
+            snap.as_object()
+                .map(|o| o.keys().cloned().collect::<Vec<_>>().join(","))
+                .unwrap_or_default()
+        );
+        for video_id in &args[1..] {
+            let t = std::time::Instant::now();
+            print_stream(video_id);
+            println!("  wallMs={}", t.elapsed().as_millis());
+        }
+        return;
+    }
+    if let Some(video_id) = args.first() {
+        print_stream(video_id);
         return;
     }
 

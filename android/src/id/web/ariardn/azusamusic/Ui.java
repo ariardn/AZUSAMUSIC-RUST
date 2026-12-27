@@ -848,8 +848,16 @@ public final class Ui {
         /** Warna dominan cover ala coverAccentVar() app.js: sampel grid
          *  16x16, lewati near-black/near-white/abu, fallback rgb(80,80,80)
          *  bila cover datar/mono. Untuk --player-accent/--np-accent. */
+        private Bitmap avgFor;
+        private int avgCache;
+
         public int averageColor(int fallback) {
             if (bmp == null) return fallback;
+            // Di-cache per bitmap: dulu dihitung ulang (scale 16x16 +
+            // loop piksel di main thread) tiap refresh miniplayer.
+            // Tetap Java karena piksel Bitmap memang native Android;
+            // mengirim piksel ke Rust lewat JSON justru lebih mahal.
+            if (avgFor == bmp) return avgCache;
             Bitmap small = Bitmap.createScaledBitmap(bmp, 16, 16, true);
             long r = 0, g = 0, b = 0;
             int count = 0;
@@ -862,13 +870,16 @@ public final class Ui {
                 if (max < 24 || min > 232 || max - min < 12) continue;
                 r += pr; g += pg; b += pb; count++;
             }
-            if (count == 0) return Color.rgb(80, 80, 80);
-            return Color.rgb((int) (r / count), (int) (g / count),
-                    (int) (b / count));
+            avgFor = bmp;
+            avgCache = count == 0 ? Color.rgb(80, 80, 80)
+                    : Color.rgb((int) (r / count), (int) (g / count),
+                            (int) (b / count));
+            return avgCache;
         }
         public void setRadiusDp(float r) { radiusDp = r; invalidate(); }
 
         public void load(String u) {
+            if (u != null && u.equals(url) && bmp != null) return;
             url = u;
             bmp = (u == null || u.isEmpty()) ? null : CACHE.get(u);
             invalidate();

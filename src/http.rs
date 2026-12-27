@@ -181,10 +181,12 @@ pub fn post_json(
     request("POST", url, headers, Some(body), timeout_secs)
 }
 
-/// Probe Range untuk URL stream: hanya status yang diambil, body dibuang
-/// (dibatasi 4 KiB). Mengembalikan status HTTP.
+/// Probe Range untuk URL stream: hanya status yang diambil, body tidak
+/// dibaca sama sekali (menunggu body googlevideo yang di-throttle bisa
+/// menambah detik; status 200/206 sudah membuktikan URL bisa di-GET).
+/// Mengembalikan status HTTP.
 pub fn probe_range(url: &str, user_agent: &str, range: &str) -> Result<u16, String> {
-    let mut resp = agent()
+    let resp = agent()
         .get(url)
         .config()
         .timeout_global(Some(Duration::from_secs(3)))
@@ -193,16 +195,7 @@ pub fn probe_range(url: &str, user_agent: &str, range: &str) -> Result<u16, Stri
         .header("Range", range)
         .call()
         .map_err(|e| transport_error(&e))?;
-    let status = resp.status().as_u16();
-    // Buang sedikit body supaya koneksi bisa ditutup bersih; error baca
-    // diabaikan karena status sudah didapat.
-    let _ = resp
-        .body_mut()
-        .with_config()
-        .limit(4096)
-        .lossy_utf8(true)
-        .read_to_string();
-    Ok(status)
+    Ok(resp.status().as_u16())
 }
 
 fn transport_error(e: &ureq::Error) -> String {

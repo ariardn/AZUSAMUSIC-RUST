@@ -95,6 +95,7 @@ public class MainActivity extends Activity {
     private TextView miniTitle, miniArtist;
     private Ui.Cover miniCover;
     private Ui.Icon miniPlayIcon, miniHeartIcon;
+    private ProgressBar miniSpinner;
     private View miniProgressFill;
     private TextView npTitle, npArtist, npPos, npDur, npLyricPreview;
     private Ui.Cover npCover;
@@ -126,6 +127,9 @@ public class MainActivity extends Activity {
             @Override public void onPrevRequested() { prev(); }
         });
         applyPlayerSettings();
+        // Panaskan visitorData/STS core di background sejak splash,
+        // supaya tap pertama tidak membayar request itu.
+        player.warmStream();
         root = new FrameLayout(this);
         root.setBackgroundColor(Ui.BG);
         setContentView(root);
@@ -3563,18 +3567,37 @@ public class MainActivity extends Activity {
     }
 
     // ================= Pemutaran =================
+    /** Tap lagu yang sama saat masih loading: abaikan (dedupe), cukup
+     *  segarkan indikator loading. Makin dipencet tidak makin lama. */
+    private boolean isLoadingSame(Store.Song song) {
+        boolean same = song != null && current != null && !cuedOnly
+                && song.videoId.equals(current.videoId) && player.isLoading();
+        if (same) refreshPlayerUi();
+        return same;
+    }
+
     private void playSingle(Store.Song song, boolean openNp) {
+        if (isLoadingSame(song)) { if (openNp) openNowPlaying(); return; }
         queue.clear();
         queue.add(song);
         qIndex = 0;
         queueContext = "";
         startCurrent(true);
-        if (store.autoplay) fetchRadio(song, true);
+        // Radio menyusul: bunyi dulu, antrean radio tidak berebut
+        // jaringan dengan resolve lagu yang ditap.
+        if (store.autoplay) {
+            handler.postDelayed(() -> {
+                if (current != null && song.videoId.equals(current.videoId)) {
+                    fetchRadio(song, true);
+                }
+            }, 3000);
+        }
         if (openNp) openNowPlaying();
     }
 
     private void playFromList(List<Store.Song> list, int index, String context, boolean openNp) {
         if (list.isEmpty() || index < 0 || index >= list.size()) return;
+        if (isLoadingSame(list.get(index))) { if (openNp) openNowPlaying(); return; }
         queue.clear();
         queue.addAll(list);
         qIndex = index;
@@ -3801,7 +3824,7 @@ public class MainActivity extends Activity {
             o.put("userQueue", uq);
             o.put("context", queueContext);
             store.queueState = o;
-            store.save();
+            store.savePartial("qstate");
         } catch (Exception ignored) {}
     }
 
@@ -3945,6 +3968,13 @@ public class MainActivity extends Activity {
         // .play-circle mobile: 44 transparan, ikon 24 warna teks
         FrameLayout playBtn = Ui.iconButton(this, "play", 24, Ui.TEXT, v -> togglePlay());
         miniPlayIcon = (Ui.Icon) playBtn.getChildAt(0);
+        // Indikator loading seketika saat tap: spinner menimpa ikon
+        // play selama resolve/buffering.
+        miniSpinner = new ProgressBar(this);
+        miniSpinner.setVisibility(View.GONE);
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(
+                Ui.dp(this, 22), Ui.dp(this, 22), Gravity.CENTER);
+        playBtn.addView(miniSpinner, sp);
         row.addView(playBtn);
         FrameLayout nextBtn = Ui.iconButton(this, "next", 22, Ui.TEXT, v -> next(false));
         nextBtn.setLayoutParams(Ui.lp(Ui.dp(this, 36), Ui.dp(this, Ui.TOUCH)));
@@ -3990,7 +4020,14 @@ public class MainActivity extends Activity {
         miniArtist.setText(current.artist);
         miniCover.load(current.thumbnail);
         applyMiniTint();
-        boolean playing = !cuedOnly && player.isPlaying();
+        boolean loading = !cuedOnly && player.isLoading();
+        if (miniSpinner != null) {
+            miniSpinner.setVisibility(loading ? View.VISIBLE : View.GONE);
+        }
+        if (miniPlayIcon != null) {
+            miniPlayIcon.setVisibility(loading ? View.INVISIBLE : View.VISIBLE);
+        }
+        boolean playing = !cuedOnly && (player.isPlaying() || loading);
         // Ikon play/pause diganti dengan membuat ulang drawable via tag nama:
         replaceIcon(miniPlayIcon, playing ? "pause" : "play", Ui.TEXT);
         boolean fav = store.isFavorite(current.videoId);
@@ -4006,10 +4043,15 @@ public class MainActivity extends Activity {
     /** Ganti ikon di tempat (parent & layout dipertahankan). */
     private void replaceIcon(Ui.Icon old, String name, int color) {
         if (old == null || old.getParent() == null) return;
+        String tag = name + ":" + color;
+        if (tag.equals(old.getTag())) return; // sudah ikon yang benar
+        // (tag dipasang ke ikon segar di bawah)
         ViewGroup parent = (ViewGroup) old.getParent();
         int idx = parent.indexOfChild(old);
         ViewGroup.LayoutParams lp = old.getLayoutParams();
         Ui.Icon fresh = new Ui.Icon(this, name, color);
+        fresh.setTag(tag);
+        fresh.setVisibility(old.getVisibility());
         parent.removeView(old);
         parent.addView(fresh, idx, lp);
         if (old == miniPlayIcon) miniPlayIcon = fresh;
@@ -4563,10 +4605,11 @@ public class MainActivity extends Activity {
             box.addView(loadingView());
             return;
         }
-        String synced = lyricsData.optString("synced");
         String plain = lyricsData.optString("plain");
-        if (!synced.isEmpty()) {
-            parseLrc(synced);
+        // Baris tersinkron sudah di-parse core Rust (lines:[{t,text}]).
+        JSONArray lines = lyricsData.optJSONArray("lines");
+        if (lines != null && lines.length() > 0) {
+            buildLyricLines(lines);
             if (!lyricLines.isEmpty()) {
                 for (int i = 0; i < lyricLines.size(); i++) {
                     final long time = lyricTimes.get(i);
@@ -4611,34 +4654,18 @@ public class MainActivity extends Activity {
                     }));
     }
 
-    private void parseLrc(String lrc) {
-        for (String raw : lrc.split("\n")) {
-            String line = raw.trim();
-            if (!line.startsWith("[")) continue;
-            int close = line.indexOf(']');
-            if (close < 0) continue;
-            String stamp = line.substring(1, close);
-            String text = line.substring(close + 1).trim();
-            long ms = parseLrcStamp(stamp);
-            if (ms < 0) continue;
+    /** Render baris lirik hasil parse core Rust; Java hanya tampilan. */
+    private void buildLyricLines(JSONArray lines) {
+        for (int i = 0; i < lines.length(); i++) {
+            JSONObject line = lines.optJSONObject(i);
+            if (line == null) continue;
+            String text = line.optString("text");
             if (text.isEmpty()) text = "♪";
             TextView tv = Ui.heading(this, text, 22, 0x6BFFFFFF, -0.02f); // putih42%
             tv.setLineSpacing(0, 1.35f);
             tv.setPadding(Ui.dp(this, 4), Ui.dp(this, 9), Ui.dp(this, 4), Ui.dp(this, 9));
-            lyricTimes.add(ms);
+            lyricTimes.add(line.optLong("t"));
             lyricLines.add(tv);
-        }
-    }
-
-    private long parseLrcStamp(String stamp) {
-        try {
-            String[] parts = stamp.split(":");
-            if (parts.length != 2) return -1;
-            long min = Long.parseLong(parts[0].trim());
-            double sec = Double.parseDouble(parts[1].trim());
-            return min * 60000 + (long) (sec * 1000);
-        } catch (Exception e) {
-            return -1;
         }
     }
 
@@ -4860,9 +4887,9 @@ public class MainActivity extends Activity {
                 if (npDur != null && dur > 0) npDur.setText(Ui.fmtTime(dur));
                 if (lyricsData != null && current.videoId.equals(lyricsForVideoId)) {
                     if (lyricLines.isEmpty()) {
-                        // parse sekali untuk pratinjau di tab Lagu
-                        String synced = lyricsData.optString("synced");
-                        if (!synced.isEmpty()) parseLrc(synced);
+                        // baris dari core untuk pratinjau di tab Lagu
+                        JSONArray lines = lyricsData.optJSONArray("lines");
+                        if (lines != null) buildLyricLines(lines);
                     }
                     updateActiveLyric(false);
                 }
