@@ -1077,24 +1077,31 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Sapaan Inggris untuk --tint Beranda, persis applyTint(greet) web. */
-    private String greetKey() {
-        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-        return hour < 11 ? "Good morning" : hour < 16 ? "Good afternoon" : "Good evening";
+    /** Periode sapaan dari core Rust; Java hanya mengirim jam lokal
+     *  perangkat dan me-render hasilnya (batas jam = logika di Rust). */
+    private String greetingPeriod() {
+        try {
+            Calendar now = Calendar.getInstance();
+            JSONObject payload = new JSONObject();
+            payload.put("hour", now.get(Calendar.HOUR_OF_DAY));
+            payload.put("minute", now.get(Calendar.MINUTE));
+            String period = Core.call("greeting", payload).optString("period", "");
+            if (!period.isEmpty()) return period;
+        } catch (Exception ignored) { }
+        return "night";
     }
 
     // ================= Beranda =================
     private View buildHome() {
         LinearLayout col = Ui.col(this);
-        ScrollView scroll = pageScroll(col, greetKey());
+        String period = greetingPeriod();
+        ScrollView scroll = pageScroll(col, "greet_" + period);
 
         SimpleDateFormat df = new SimpleDateFormat("EEEE, d MMMM",
                 "en".equals(I18n.lang) ? Locale.US : new Locale("id", "ID"));
         TextView date = Ui.textW(this, df.format(new Date()), 13, Ui.MUTED, 600);
         col.addView(date);
-        int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-        String greet = hour < 11 ? I18n.t("good_morning")
-                : hour < 16 ? I18n.t("good_afternoon") : I18n.t("good_evening");
+        String greet = I18n.t("greet_" + period);
         String name = store.displayName();
         TextView hello = Ui.heading(this, greet + (name.isEmpty() ? "" : ", " + name), 28, Ui.TEXT, -0.045f);
         col.addView(hello, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -3579,12 +3586,15 @@ public class MainActivity extends Activity {
         aboutHead.addView(aboutTexts, atp);
         about.addView(aboutHead, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 8), 0, 0));
-        TextView credit = Ui.text(this, I18n.t("about_fork"), 13, Ui.MUTED, false);
+        TextView credit = Ui.text(this, I18n.t("about_desc"), 13, Ui.MUTED, false);
         about.addView(credit, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 10), 0, 0));
         TextView syncNote = Ui.text(this, I18n.t("about_sync"), 13, Ui.MUTED, false);
         about.addView(syncNote, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 8), 0, 0));
+        TextView madeBy = Ui.text(this, I18n.t("about_credit"), 13, Ui.TEXT, true);
+        about.addView(madeBy, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 12), 0, 0));
         col.addView(about);
         return scroll;
     }

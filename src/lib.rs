@@ -23,7 +23,11 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 /// Dispatch utama, juga dipakai test host dan examples/probe.rs.
 pub fn call(method: &str, payload: &Value) -> Result<Value, String> {
     match method {
-        "ping" => Ok(json!({ "version": "1.0.7", "core": "rust" })),
+        "ping" => Ok(json!({ "version": "1.0.8", "core": "rust" })),
+        "greeting" => Ok(json!({ "period": greeting_period(
+            payload["hour"].as_u64().unwrap_or(0) as u32,
+            payload["minute"].as_u64().unwrap_or(0) as u32,
+        ) })),
         "home" => innertube::home(),
         "charts" => innertube::charts(),
         "moods" => innertube::moods(),
@@ -53,6 +57,19 @@ pub fn call(method: &str, payload: &Value) -> Result<Value, String> {
         "authUpdateName" => supabase::auth_update_name(payload),
         "rest" => supabase::rest(payload),
         other => Err(format!("method tidak dikenal: {other}")),
+    }
+}
+
+/// Periode sapaan dari jam lokal perangkat (Java mengirim jam lokalnya;
+/// batasnya logika, jadi di Rust). Pagi 04.00-10.59, siang 11.00-14.59,
+/// sore 15.00-18.29, malam 18.30-03.59.
+pub fn greeting_period(hour: u32, minute: u32) -> &'static str {
+    let t = (hour % 24) * 60 + minute.min(59);
+    match t {
+        240..=659 => "morning",
+        660..=899 => "midday",
+        900..=1109 => "afternoon",
+        _ => "night",
     }
 }
 
@@ -204,9 +221,25 @@ mod tests {
     }
 
     #[test]
+    fn greeting_boundaries() {
+        assert_eq!(greeting_period(3, 59), "night");
+        assert_eq!(greeting_period(4, 0), "morning");
+        assert_eq!(greeting_period(10, 59), "morning");
+        assert_eq!(greeting_period(11, 0), "midday");
+        assert_eq!(greeting_period(14, 59), "midday");
+        assert_eq!(greeting_period(15, 0), "afternoon");
+        assert_eq!(greeting_period(16, 14), "afternoon"); // sore, bukan malam
+        assert_eq!(greeting_period(18, 29), "afternoon");
+        assert_eq!(greeting_period(18, 30), "night");
+        assert_eq!(greeting_period(0, 0), "night");
+        let data = call("greeting", &json!({ "hour": 16, "minute": 14 })).unwrap();
+        assert_eq!(data["period"], "afternoon");
+    }
+
+    #[test]
     fn ping_and_unknown() {
         let data = call("ping", &json!({})).unwrap();
-        assert_eq!(data["version"], "1.0.7");
+        assert_eq!(data["version"], "1.0.8");
         assert_eq!(data["core"], "rust");
         assert!(call("tidakAda", &json!({})).is_err());
         let env: Value = serde_json::from_str(&call_json("ping", "{}")).unwrap();

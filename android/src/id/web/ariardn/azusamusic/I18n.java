@@ -85,7 +85,7 @@ public final class I18n {
         p("change_name", "Ubah nama", "Change name");
         p("save_name", "Simpan nama", "Save name");
         p("clear_history", "Hapus riwayat putar", "Clear play history");
-        p("version", "Versi 1.0.7", "Version 1.0.7");
+        p("version", "Versi 1.0.8", "Version 1.0.8");
         p("login_title", "Masuk ke Azusa", "Log in to Azusa");
         p("login_sub", "Playlist, lagu favorit, dan rekomendasi personalmu tersimpan di akun Azusa.",
                 "Your playlists, favorite songs, and personal recommendations are saved in your Azusa account.");
@@ -130,9 +130,10 @@ public final class I18n {
         p("battery_guide", "Panduan baterai (Infinix/XOS)", "Battery guide (Infinix/XOS)");
         p("open_app_settings", "Buka pengaturan aplikasi", "Open app settings");
         p("request_battery", "Minta pengecualian baterai", "Request battery exemption");
-        p("good_morning", "Selamat pagi", "Good morning");
-        p("good_afternoon", "Selamat siang", "Good afternoon");
-        p("good_evening", "Selamat malam", "Good evening");
+        p("greet_morning", "Selamat pagi", "Good morning");
+        p("greet_midday", "Selamat siang", "Good afternoon");
+        p("greet_afternoon", "Selamat sore", "Good evening");
+        p("greet_night", "Selamat malam", "Good night");
         p("show_all", "Tampilkan semua", "Show all");
         p("songs_count_suffix", " lagu", " songs");
         // ---- label/toast samakan web (ID/EN) ----
@@ -260,8 +261,9 @@ public final class I18n {
         p("backup_empty", "File cadangan kosong atau tidak valid", "Backup file is empty or invalid");
         p("restore_unreadable", "file tidak bisa dibaca", "could not read file");
         // tentang / pengaturan
-        p("about_fork", "Fork dari ramax100/YT-Music-Mod, terima kasih.", "Forked from ramax100/YT-Music-Mod, with thanks.");
-        p("about_sync", "Playlist, favorit, riwayat, dan pengaturanmu tersimpan di akun Azusa (Supabase) dan tersinkron antar perangkat.", "Your playlists, favorites, history, and settings are stored in your Azusa account (Supabase) and synced across devices.");
+        p("about_desc", "Musik favoritmu, kapan saja, di mana saja. Temukan lagu baru, buat playlist, ikuti lirik sinkron, dan dengarkan di latar — semua tersinkron ke akunmu.", "Your favorite music, anytime, anywhere. Discover new songs, build playlists, follow synced lyrics, and listen in the background — all synced to your account.");
+        p("about_sync", "Playlist, favorit, riwayat, dan pengaturanmu tersimpan di akun Azusa dan tersinkron antar perangkat.", "Your playlists, favorites, history, and settings are stored in your Azusa account and synced across devices.");
+        p("about_credit", "Dibuat oleh Ari", "Made by Ari");
         p("battery_guide_text", "Agar lagu lanjut saat layar mati di Infinix/XOS:\n1. Phone Master \u2192 Auto-start: izinkan Azusa Music.\n2. Pengaturan \u2192 Baterai \u2192 Battery Lab / Power Marathon: jangan batasi Azusa.\n3. Matikan \"Stop app when idle\" untuk Azusa bila ada.\n4. Kunci Azusa di recent apps (ikon gembok).", "To keep music playing with the screen off on Infinix/XOS:\n1. Phone Master \u2192 Auto-start: allow Azusa Music.\n2. Settings \u2192 Battery \u2192 Battery Lab / Power Marathon: don\u2019t restrict Azusa.\n3. Turn off \"Stop app when idle\" for Azusa if present.\n4. Lock Azusa in recent apps (padlock icon).");
         // timer tidur
         p("sleep_hint", "Jeda putaran setelah waktu yang dipilih.", "Pause playback after the selected time.");
