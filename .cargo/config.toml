@@ -1,0 +1,14 @@
+# Linker + compiler C Android untuk target aarch64-linux-android
+# (ring mengompilasi C lewat cc-rs, jadi CC/AR target juga perlu).
+# Path absolut ini menunjuk NDK di VM build ini. Di mesin lain, sesuaikan
+# ke <NDK>/toolchains/llvm/prebuilt/<host>/bin/ (API 24 = minSdk aplikasi),
+# atau hapus file ini dan set lewat env CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER
+# + CC_aarch64_linux_android + AR_aarch64_linux_android saat build.
+[target.aarch64-linux-android]
+linker = "/home/hatch/Android/Sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384", "-C", "link-arg=-Wl,-z,common-page-size=16384"]
+
+[env]
+CC_aarch64_linux_android = "/home/hatch/Android/Sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+CXX_aarch64_linux_android = "/home/hatch/Android/Sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++"
+AR_aarch64_linux_android = "/home/hatch/Android/Sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"

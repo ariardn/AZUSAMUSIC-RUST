@@ -1,0 +1,7 @@
+/target
+/build-apk
+/dist
+debug.keystore
+*.apk
+*.keystore
+*.muse-github-snapshot-sync.json

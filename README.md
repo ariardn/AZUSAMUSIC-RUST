@@ -1,0 +1,55 @@
+# Azusa Music — versi Rust (Android)
+
+Rewrite aplikasi web [Azusa Music](https://azusa-music.vercel.app) menjadi
+aplikasi Android dengan inti Rust: tampilan dan fitur sama seperti web
+(Beranda, Cari, Tangga Lagu, Library, Pengaturan, miniplayer, Now Playing
+dengan tab Lagu/Lirik/Antrean/Terkait), katalog YouTube Music via InnerTube
+langsung dari perangkat, pemutaran latar online dengan foreground service +
+MediaSession, dan akun Azusa via Supabase (wajib login email+password/Google,
+library tersinkron).
+
+Keputusan stack, riset dokumentasi resmi, penyebab kegagalan APK Slint
+sebelumnya, versi yang di-pin, dan acceptance test ada di
+[RESEARCH.md](RESEARCH.md). Ringkasnya: **Rust core (`cdylib`)** untuk semua
+logika (InnerTube, stream, lirik, SponsorBlock, impor playlist, Supabase
+Auth/PostgREST) di belakang satu jembatan JNI JSON, **lapisan Android Java
+programmatic** untuk UI native (bukan WebView), MediaPlayer, MediaSession,
+dan foreground service `mediaPlayback`. Packaging manual dengan tool resmi
+SDK: `aapt2 → javac → d8 → zipalign → apksigner`.
+
+## Struktur
+
+- `src/` — Rust core (`azusa_core`): `lib.rs` (JNI + dispatch), klien
+  InnerTube/parser, stream, lirik, Supabase.
+- `examples/probe.rs` — probe live katalog/stream dari host.
+- `android/` — manifest, resources, dan Java (`MainActivity`, `Ui`, `Store`,
+  `I18n`, `Core`, `PlayerEngine`, `PlaybackService`).
+- `build-apk.sh` — build APK debug + verifikasi statis otomatis.
+- `RESEARCH.md` — riset fase 0 dan acceptance test.
+
+## Build
+
+Syarat: cargo/rustc, target `aarch64-linux-android`, Android SDK platform 35 +
+build-tools 35.0.0, NDK 27, JDK 17. Path SDK/NDK di `build-apk.sh` dan
+`.cargo/config.toml` menunjuk instalasi VM pengembang — sesuaikan bila beda.
+
+```bash
+cargo test
+./build-apk.sh   # hasil: dist/azusa-music-rust.apk
+```
+
+Package `id.web.ariardn.azusamusic`, minSdk 24, targetSdk 35, arm64-v8a.
+APK debug ditandatangani debug keystore lokal (tidak masuk repo).
+
+## Catatan jujur
+
+- Login Google memakai browser sistem + PKCE dengan deep link
+  `azusa://auth-callback`; URI itu harus terdaftar di Supabase
+  Authentication → URL Configuration → Redirect URLs. Login
+  email+password tidak tergantung itu.
+- Pemutaran latar di HP dengan penghemat baterai agresif (mis. Infinix XOS)
+  bisa tetap dibunuh OEM; aplikasi menyediakan panduan pengaturan baterai
+  di Pengaturan.
+- Katalog/stream memakai API privat YouTube (InnerTube) tanpa kontrak
+  stabilitas; tabel client di kode Rust dirancang mudah dirotasi.
+- Fork web dari ramax100/YT-Music-Mod, terima kasih.

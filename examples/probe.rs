@@ -1,0 +1,82 @@
+//! Probe live core dari host: ping, search, home, next, stream.
+//! URL stream tidak dicetak penuh (hanya host + itag + client).
+
+use azusa_core::call;
+use serde_json::json;
+
+fn main() {
+    let ping = call("ping", &json!({})).expect("ping");
+    println!("ping: {ping}");
+
+    // Argumen opsional videoId: langsung uji stream saja (berguna bila
+    // katalog sedang 403 dari IP ini tapi endpoint player masih jalan).
+    if let Some(video_id) = std::env::args().nth(1) {
+        print_stream(&video_id);
+        return;
+    }
+
+    let search = call("search", &json!({ "q": "tulus" })).expect("search");
+    let sections = search["sections"].as_array().cloned().unwrap_or_default();
+    println!("search 'tulus': {} sections", sections.len());
+    let mut first_video: Option<String> = None;
+    for s in &sections {
+        let items = s["items"].as_array().cloned().unwrap_or_default();
+        println!(
+            "  - {} ({} items)",
+            s["title"].as_str().unwrap_or("?"),
+            items.len()
+        );
+        if first_video.is_none() {
+            first_video = items
+                .iter()
+                .find_map(|i| i["videoId"].as_str().map(|v| v.to_string()));
+        }
+    }
+    let video_id = first_video.expect("search tidak memberi videoId");
+    println!("videoId pertama: {video_id}");
+
+    let home = call("home", &json!({})).expect("home");
+    let home_sections = home["sections"].as_array().cloned().unwrap_or_default();
+    let home_items: usize = home_sections
+        .iter()
+        .map(|s| s["items"].as_array().map(|a| a.len()).unwrap_or(0))
+        .sum();
+    println!("home: {} sections, {} items", home_sections.len(), home_items);
+
+    let next = call("next", &json!({ "videoId": video_id })).expect("next");
+    let queue = next["queue"].as_array().cloned().unwrap_or_default();
+    println!(
+        "next: {} antrean, lyricsBrowseId={}, relatedBrowseId={}",
+        queue.len(),
+        next["lyricsBrowseId"].as_str().unwrap_or("-"),
+        next["relatedBrowseId"].as_str().unwrap_or("-")
+    );
+    if let Some(first) = queue.first() {
+        println!(
+            "  antrean pertama: {} — {}",
+            first["title"].as_str().unwrap_or("?"),
+            first["artist"].as_str().unwrap_or("?")
+        );
+    }
+
+    print_stream(&video_id);
+}
+
+fn print_stream(video_id: &str) {
+    let stream = call("stream", &json!({ "videoId": video_id })).expect("stream");
+    let url = stream["url"].as_str().unwrap_or("");
+    let host = url
+        .split("://")
+        .nth(1)
+        .and_then(|rest| rest.split('/').next())
+        .unwrap_or("?");
+    println!(
+        "stream: client={} itag={} mime={} bitrate={} durasi={}s host={} (probe Range awal+ekor lolos di dalam core)",
+        stream["client"].as_str().unwrap_or("?"),
+        stream["itag"],
+        stream["mimeType"].as_str().unwrap_or("?"),
+        stream["bitrate"],
+        stream["durationSeconds"],
+        host
+    );
+}

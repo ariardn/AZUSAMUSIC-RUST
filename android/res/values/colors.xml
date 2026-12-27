@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#000000</color>
+    <color name="azusa_accent">#1ed760</color>
+    <color name="azusa_background">#000000</color>
+    <color name="azusa_surface">#121212</color>
+    <color name="azusa_card">#181818</color>
+    <color name="azusa_text">#ffffff</color>
+    <color name="azusa_text_muted">#b3b3b3</color>
+</resources>
