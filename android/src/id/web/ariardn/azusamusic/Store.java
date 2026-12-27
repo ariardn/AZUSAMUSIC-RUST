@@ -40,8 +40,8 @@ public final class Store {
         }
         public static Song fromJson(JSONObject o) {
             if (o == null) return new Song();
-            return new Song(o.optString("videoId"), o.optString("title"), o.optString("artist"),
-                    o.optString("artistBrowseId"), o.optString("thumbnail"), o.optString("duration"));
+            // Toleran bentuk web: artist bisa di subtitle/artists[].
+            return fromRow(o);
         }
         /** Dari item katalog Core atau baris PostgREST (nama kolom toleran). */
         public static Song fromRow(JSONObject o) {
@@ -118,7 +118,7 @@ public final class Store {
     public String codeVerifier = "";
     public String theme = "dark", accent = "green", lang = "id";
     public float volume = 1f, speed = 1f;
-    public boolean shuffle = false, autoplay = true, sbOn = true;
+    public boolean shuffle = false, autoplay = true, sbOn = true, ytHq = false;
     public int repeat = 0;               // 0 off, 1 all, 2 one
     public String cacheOwner = "";
 
@@ -129,6 +129,8 @@ public final class Store {
     public List<Song> history = new ArrayList<Song>();        // terbaru dulu, maks 100
     public Map<String, Integer> playCounts = new HashMap<String, Integer>(); // videoId -> n
     public Map<String, Song> statSongs = new HashMap<String, Song>();
+    public Map<String, Long> statSecs = new HashMap<String, Long>();   // videoId -> detik dengar
+    public Map<String, Long> statLast = new HashMap<String, Long>();   // videoId -> epoch ms terakhir
     public long totalPlays = 0;
     public double totalMinutes = 0;
     public List<String> searchRecents = new ArrayList<String>();
@@ -187,6 +189,7 @@ public final class Store {
             repeat = (int) parseDouble(get("repeat"), 0);
             autoplay = !"0".equals(get("autoplay"));
             sbOn = !"0".equals(get("sb_on"));
+            ytHq = "1".equals(get("yt_hq"));
             cacheOwner = get("cache_owner");
             favorites = songList(get("fav"));
             saved = savedList(get("sav"));
@@ -220,6 +223,22 @@ public final class Store {
                         String k = it.next();
                         JSONObject so = songs.optJSONObject(k);
                         if (so != null) statSongs.put(k, Song.fromJson(so));
+                    }
+                }
+                JSONObject secs = o.optJSONObject("secs");
+                if (secs != null) {
+                    Iterator<String> it = secs.keys();
+                    while (it.hasNext()) {
+                        String k = it.next();
+                        statSecs.put(k, secs.optLong(k));
+                    }
+                }
+                JSONObject last = o.optJSONObject("last");
+                if (last != null) {
+                    Iterator<String> it = last.keys();
+                    while (it.hasNext()) {
+                        String k = it.next();
+                        statLast.put(k, last.optLong(k));
                     }
                 }
             }
@@ -276,6 +295,7 @@ public final class Store {
         e.putString("vol", String.valueOf(volume)); e.putString("speed", String.valueOf(speed));
         e.putString("shuffle", shuffle ? "1" : "0"); e.putString("repeat", String.valueOf(repeat));
         e.putString("autoplay", autoplay ? "1" : "0"); e.putString("sb_on", sbOn ? "1" : "0");
+        e.putString("yt_hq", ytHq ? "1" : "0");
         e.putString("cache_owner", cacheOwner);
         e.putString("fav", songsJson(favorites).toString());
         JSONArray pls = new JSONArray();
@@ -296,6 +316,14 @@ public final class Store {
             for (Map.Entry<String, Song> en : statSongs.entrySet())
                 songs.put(en.getKey(), en.getValue().toJson());
             st.put("songs", songs);
+            JSONObject secs = new JSONObject();
+            for (Map.Entry<String, Long> en : statSecs.entrySet())
+                secs.put(en.getKey(), en.getValue().longValue());
+            st.put("secs", secs);
+            JSONObject last = new JSONObject();
+            for (Map.Entry<String, Long> en : statLast.entrySet())
+                last.put(en.getKey(), en.getValue().longValue());
+            st.put("last", last);
             e.putString("stats", st.toString());
         } catch (Exception ignored) {}
         JSONArray sr = new JSONArray();
@@ -313,7 +341,8 @@ public final class Store {
     /** Ganti akun: bersihkan cache library lokal (privasi). Pengaturan tampilan dipertahankan. */
     public void clearLibraryCache() {
         favorites.clear(); playlists.clear(); saved.clear(); history.clear();
-        playCounts.clear(); statSongs.clear(); totalPlays = 0; totalMinutes = 0;
+        playCounts.clear(); statSongs.clear(); statSecs.clear(); statLast.clear();
+        totalPlays = 0; totalMinutes = 0;
         queueState = null;
         save();
     }
@@ -364,12 +393,48 @@ public final class Store {
         Integer c = playCounts.get(song.videoId);
         playCounts.put(song.videoId, c == null ? 1 : c + 1);
         statSongs.put(song.videoId, song);
+        if (durationMs > 0) {
+            Long sc = statSecs.get(song.videoId);
+            statSecs.put(song.videoId, (sc == null ? 0L : sc) + durationMs / 1000L);
+        }
+        statLast.put(song.videoId, System.currentTimeMillis());
         save();
         pushHistory(song);
     }
     public void clearHistory() {
-        history.clear(); save();
+        history.clear();
+        playCounts.clear(); statSongs.clear(); statSecs.clear(); statLast.clear();
+        totalPlays = 0; totalMinutes = 0;
+        save();
         restAsync("DELETE", "history?user_id=eq." + userId(), null, null);
+    }
+    public boolean playlistHas(Playlist p, String videoId) {
+        for (Song s : p.tracks) if (s.videoId.equals(videoId)) return true;
+        return false;
+    }
+    /** Tambah bila belum ada. true bila benar-benar ditambah. */
+    public boolean addToPlaylist(Playlist p, Song song) {
+        if (playlistHas(p, song.videoId)) return false;
+        p.tracks.add(song); save(); pushPlaylistTracks(p);
+        return true;
+    }
+    public void removeFromPlaylist(Playlist p, String videoId) {
+        p.tracks.removeIf(s -> s.videoId.equals(videoId));
+        save(); pushPlaylistTracks(p);
+    }
+    public boolean moveInPlaylist(Playlist p, int from, int dir) {
+        int to = from + dir;
+        if (from < 0 || from >= p.tracks.size() || to < 0 || to >= p.tracks.size()) return false;
+        Song item = p.tracks.remove(from);
+        p.tracks.add(to, item);
+        save(); pushPlaylistTracks(p);
+        return true;
+    }
+    public void removeSearchRecent(String q) {
+        searchRecents.remove(q); save();
+    }
+    public void clearSearchRecents() {
+        searchRecents.clear(); save();
     }
     public void addSearchRecent(String q) {
         if (q == null || q.trim().isEmpty()) return;

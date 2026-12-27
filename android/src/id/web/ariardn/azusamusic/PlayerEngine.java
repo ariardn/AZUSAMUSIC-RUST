@@ -116,6 +116,8 @@ public final class PlayerEngine {
     private float speed = 1.0f;
     private float volume = 1.0f;
     private boolean sponsorBlockEnabled = false;
+    private boolean highQuality = false;
+    private long pendingSeekMs = -1;
     private final List<double[]> sponsorSegments = new ArrayList<double[]>();
     private boolean sponsorSegmentsLoaded = false;
 
@@ -263,6 +265,10 @@ public final class PlayerEngine {
                     return;
                 }
                 prepared = true;
+                if (pendingSeekMs > 0) {
+                    try { mp.seekTo((int) pendingSeekMs); } catch (Exception ignored) {}
+                    pendingSeekMs = -1;
+                }
                 if (!wantPlaying) {
                     // User menekan pause saat masih resolve/buffering.
                     PlaybackService.setPlaying(ctx, false);
@@ -333,6 +339,7 @@ public final class PlayerEngine {
         try {
             payload.put("videoId", videoId);
             payload.put("video_id", videoId);
+            payload.put("hq", highQuality);
         } catch (Exception ignored) {
         }
         Core.callAsync("stream", payload, new Core.Callback() {
@@ -385,6 +392,23 @@ public final class PlayerEngine {
         if (sponsorBlockEnabled) {
             fetchSponsorSegments(gen, videoId);
         }
+    }
+
+    /** Putar ulang dari posisi tertentu (mis. ganti kualitas stream). */
+    public void playAt(final String videoId, final String title,
+                       final String artist, final String coverUrl,
+                       final long startMs, final boolean autoPlay) {
+        if (!onMainThread()) {
+            main.post(new Runnable() {
+                @Override public void run() {
+                    playAt(videoId, title, artist, coverUrl, startMs, autoPlay);
+                }
+            });
+            return;
+        }
+        pendingSeekMs = startMs > 0 ? startMs : -1;
+        play(videoId, title, artist, coverUrl);
+        if (!autoPlay) wantPlaying = false;
     }
 
     public void pause() {
@@ -599,6 +623,15 @@ public final class PlayerEngine {
                 && player != null) {
             fetchSponsorSegments(generation, currentVideoId);
         }
+    }
+
+    /** Kualitas stream: true = Maks (audio/mp4 bitrate tertinggi), false = YouTube Music. */
+    public void setHighQuality(boolean highQuality) {
+        this.highQuality = highQuality;
+    }
+
+    public boolean highQuality() {
+        return highQuality;
     }
 
     public String currentVideoId() {

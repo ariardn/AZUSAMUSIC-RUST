@@ -92,8 +92,17 @@ Alasan:
 | base64 | `0.22` | PKCE base64url |
 | jni crate | **tidak dipakai** | permukaan JNI hanya 1 method string→string; raw JNI dengan deklarasi function-table minimal lebih kecil dan terkendali daripada API jni 0.22 yang berubah besar (EnvUnowned dll). Risiko raw JNI (local ref, exception pending, modified-UTF8) dimitigasi: hanya `GetStringUTFChars`/`NewStringUTF`/`ReleaseStringUTFChars`, tidak ada FindClass/callback dari thread native. https://github.com/jni-rs/jni-rs/blob/master/crates/jni/docs/0.22-MIGRATION.md |
 
-Package: `id.web.ariardn.azusamusic` (beda dari APK pembungkus lama
-`id.web.ariardn.azusa`, bisa terpasang berdampingan).
+Package: `id.web.ariardn.azusamusic`. Install pertama v1.0.0 di HP
+pengembang sempat gagal "paket tampaknya tidak valid" (tersangka bentrok
+sertifikat dengan APK spike Slint lama ber-package sama; APK pembungkus
+`id.web.ariardn.azusa` yang terpasang normal membuktikan skema v2+v3 bukan
+penyebabnya), tetapi akhirnya terpasang juga, jadi package dan keystore
+dipertahankan persis sama dan perbaikan v1.0.1 cukup menaikkan versi agar
+menimpa instalasi yang ada. Signing dibuat v1+v2+v3 eksplisit.
+Login Google v1.0.0 tidak kembali ke aplikasi karena redirect_to
+`azusa://auth-callback` belum terdaftar di Supabase Redirect URLs;
+v1.0.1 redirect lewat https://azusa-music.vercel.app/app-callback.html
+(domain terdaftar) yang meneruskan parameter ke deep link.
 
 Jebakan packaging yang dijaga pipeline + verifikasi:
 - `resources.arsc` stored: aapt2 link dengan `-0 arsc` (minSdk 24 < 30, jadi

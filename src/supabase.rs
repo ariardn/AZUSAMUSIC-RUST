@@ -10,7 +10,13 @@ use sha2::Digest;
 
 const SUPABASE_URL: &str = "https://hqhnxrprikfrqvckngmm.supabase.co";
 const PUBLISHABLE_KEY: &str = "sb_publishable_IcQHIidfwAiQOw-esi1OqA_U-bdDTM5";
-const REDIRECT: &str = "azusa://auth-callback";
+// Redirect login Google/lupa password lewat halaman callback https di
+// domain web: domain itu sudah terdaftar di Supabase Redirect URLs
+// (https://azusa-music.vercel.app/**), sedangkan skema azusa:// belum,
+// sehingga redirect langsung ke azusa://auth-callback dibuang Supabase
+// ke Site URL dan aplikasi tidak pernah menerima callback. Halaman
+// app-callback.html meneruskan parameter ke deep link aplikasi.
+const REDIRECT: &str = "https://azusa-music.vercel.app/app-callback.html";
 const TIMEOUT: u64 = 15;
 
 fn req_str<'a>(payload: &'a Value, key: &str) -> Result<&'a str, String> {

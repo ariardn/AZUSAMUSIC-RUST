@@ -881,10 +881,13 @@ fn signature_timestamp() -> i64 {
     sts
 }
 
-/// Pilih format audio: itag 140 -> audio/mp4 bitrate tertinggi ->
-/// audio apa pun bitrate tertinggi. Hanya format dengan URL langsung
-/// (cipher tersisih).
-pub fn pick_audio_format(formats: &[Value]) -> Option<Value> {
+/// Pilih format audio. Mode YouTube Music (hq=false): itag 140 ->
+/// audio/mp4 bitrate tertinggi -> audio apa pun bitrate tertinggi.
+/// Mode Maks (hq=true): audio/mp4 bitrate tertinggi yang didukung
+/// MediaPlayer (mis. itag 141/256/258 bila tersedia, bukan webm/opus
+/// yang tidak selalu bisa diputar MediaPlayer) -> audio apa pun
+/// bitrate tertinggi. Hanya format dengan URL langsung (cipher tersisih).
+pub fn pick_audio_format(formats: &[Value], hq: bool) -> Option<Value> {
     let audio: Vec<&Value> = formats
         .iter()
         .filter(|f| {
@@ -897,11 +900,13 @@ pub fn pick_audio_format(formats: &[Value]) -> Option<Value> {
     if audio.is_empty() {
         return None;
     }
-    if let Some(f) = audio
-        .iter()
-        .find(|f| f.get("itag").and_then(|i| i.as_i64()) == Some(140))
-    {
-        return Some((*f).clone());
+    if !hq {
+        if let Some(f) = audio
+            .iter()
+            .find(|f| f.get("itag").and_then(|i| i.as_i64()) == Some(140))
+        {
+            return Some((*f).clone());
+        }
     }
     let bitrate = |f: &Value| f.get("bitrate").and_then(|b| b.as_i64()).unwrap_or(0);
     let mp4: Vec<&&Value> = audio
@@ -925,6 +930,7 @@ fn try_stream_client(
     video_id: &str,
     def: &StreamClient,
     visitor_data: Option<&str>,
+    hq: bool,
 ) -> Result<Value, String> {
     let mut client = def.client.clone();
     if let Some(vd) = visitor_data {
@@ -1007,7 +1013,7 @@ fn try_stream_client(
         .and_then(|f| f.as_array())
         .cloned()
         .unwrap_or_default();
-    let pick = pick_audio_format(&formats);
+    let pick = pick_audio_format(&formats, hq);
     if status != "OK" || pick.is_none() {
         let shown = if status.is_empty() { "no formats" } else { status };
         return Err(format!("tidak bisa diputar via stream ({shown})"));
@@ -1067,6 +1073,10 @@ pub fn stream(payload: &Value) -> Result<Value, String> {
     if !is_id(video_id, 6, 20) {
         return Err("parameter tidak valid: videoId".into());
     }
+    // Kualitas: hq=true = "Kualitas · Maks", selain itu YouTube Music.
+    let hq = payload.get("hq").and_then(|v| v.as_bool()).unwrap_or(false)
+        || payload.get("yt_hq").and_then(|v| v.as_bool()).unwrap_or(false)
+        || payload.get("quality").and_then(|v| v.as_str()) == Some("max");
     let clients = stream_clients();
     let guide_vd = guide_visitor_data();
     let mut last_err = "tidak ada client yang berhasil".to_string();
@@ -1076,7 +1086,7 @@ pub fn stream(payload: &Value) -> Result<Value, String> {
         } else {
             guide_vd.clone()
         };
-        match try_stream_client(video_id, def, vd.as_deref()) {
+        match try_stream_client(video_id, def, vd.as_deref(), hq) {
             Ok(mut result) => {
                 if probe_stream(&result) {
                     if let Value::Object(map) = &mut result {
@@ -1567,7 +1577,7 @@ pub fn resolve(payload: &Value) -> Result<Value, String> {
             if !is_id(list, 2, 128) {
                 return Err("id playlist di link tidak valid".into());
             }
-            return Ok(json!({ "kind": "playlist", "id": list }));
+            return Ok(json!({ "kind": "playlist", "id": list, "browseId": list }));
         }
     }
     if let Some(v) = &v {
@@ -1604,7 +1614,7 @@ pub fn resolve(payload: &Value) -> Result<Value, String> {
                 if !is_id(&segments[1], 2, 128) {
                     return Err("id channel di link tidak valid".into());
                 }
-                return Ok(json!({ "kind": "artist", "id": segments[1] }));
+                return Ok(json!({ "kind": "artist", "id": segments[1], "browseId": segments[1] }));
             }
             "browse" => {
                 if !is_id(&segments[1], 2, 128) {
@@ -1615,7 +1625,7 @@ pub fn resolve(payload: &Value) -> Result<Value, String> {
                 } else {
                     "playlist"
                 };
-                return Ok(json!({ "kind": kind, "id": segments[1] }));
+                return Ok(json!({ "kind": kind, "id": segments[1], "browseId": segments[1] }));
             }
             _ => {}
         }
@@ -1829,20 +1839,32 @@ mod tests {
             json!({"itag": 18, "mimeType": "video/mp4", "bitrate": 500000, "url": "https://x/18"}),
         ];
         // itag 140 hanya cipher -> dilewati, audio/mp4 tertinggi menang
-        assert_eq!(pick_audio_format(&formats).unwrap()["itag"], 139);
+        assert_eq!(pick_audio_format(&formats, false).unwrap()["itag"], 139);
 
         let formats2 = vec![
             json!({"itag": 251, "mimeType": "audio/webm", "bitrate": 160000, "url": "https://x/251"}),
             json!({"itag": 140, "mimeType": "audio/mp4", "bitrate": 131000, "url": "https://x/140"}),
         ];
-        assert_eq!(pick_audio_format(&formats2).unwrap()["itag"], 140);
+        assert_eq!(pick_audio_format(&formats2, false).unwrap()["itag"], 140);
 
         let formats3 = vec![
             json!({"itag": 249, "mimeType": "audio/webm", "bitrate": 50000, "url": "https://x/249"}),
             json!({"itag": 251, "mimeType": "audio/webm", "bitrate": 160000, "url": "https://x/251"}),
         ];
-        assert_eq!(pick_audio_format(&formats3).unwrap()["itag"], 251);
-        assert!(pick_audio_format(&[]).is_none());
+        assert_eq!(pick_audio_format(&formats3, false).unwrap()["itag"], 251);
+        assert!(pick_audio_format(&[], false).is_none());
+
+        // Mode Maks: audio/mp4 bitrate tertinggi menang atas itag 140,
+        // webm/opus bitrate lebih tinggi tetap dilewati (MediaPlayer).
+        let formats_hq = vec![
+            json!({"itag": 251, "mimeType": "audio/webm", "bitrate": 160000, "url": "https://x/251"}),
+            json!({"itag": 140, "mimeType": "audio/mp4", "bitrate": 131000, "url": "https://x/140"}),
+            json!({"itag": 141, "mimeType": "audio/mp4", "bitrate": 256000, "url": "https://x/141"}),
+        ];
+        assert_eq!(pick_audio_format(&formats_hq, true).unwrap()["itag"], 141);
+        assert_eq!(pick_audio_format(&formats_hq, false).unwrap()["itag"], 140);
+        // Tanpa mp4 sama sekali, Maks jatuh ke audio bitrate tertinggi.
+        assert_eq!(pick_audio_format(&formats3, true).unwrap()["itag"], 251);
     }
 
     #[test]
@@ -1855,12 +1877,14 @@ mod tests {
         let r = resolve(&json!({"url": "https://music.youtube.com/playlist?list=PL1234567890"})).unwrap();
         assert_eq!(r["kind"], "playlist");
         assert_eq!(r["id"], "PL1234567890");
+        assert_eq!(r["browseId"], "PL1234567890");
 
         let r = resolve(&json!({"url": "https://music.youtube.com/browse/MPREb_abc123"})).unwrap();
         assert_eq!(r["kind"], "album");
 
         let r = resolve(&json!({"url": "https://music.youtube.com/channel/UCabc123"})).unwrap();
         assert_eq!(r["kind"], "artist");
+        assert_eq!(r["browseId"], "UCabc123");
 
         let r = resolve(&json!({"url": "https://youtu.be/abc123XYZ09"})).unwrap();
         assert_eq!(r["kind"], "song");

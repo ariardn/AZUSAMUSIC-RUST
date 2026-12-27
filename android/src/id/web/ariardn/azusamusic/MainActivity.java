@@ -164,6 +164,7 @@ public class MainActivity extends Activity {
             player.setSpeed(store.speed);
             player.setVolume(store.volume);
             player.setSponsorBlockEnabled(store.sbOn);
+            player.setHighQuality(store.ytHq);
         } catch (Exception ignored) {}
     }
 
@@ -190,17 +191,9 @@ public class MainActivity extends Activity {
         setRoot(col);
     }
 
-    /** Logo: lingkaran aksen + ikon note hitam. */
+    /** Logo Azusa asli (A hijau + play putih, sama seperti web logo.svg). */
     private View logoMark(int sizeDp) {
-        FrameLayout f = new FrameLayout(this);
-        f.setBackground(Ui.round(Ui.ACCENT, 999, this));
-        LinearLayout.LayoutParams p = Ui.lp(Ui.dp(this, sizeDp), Ui.dp(this, sizeDp));
-        p.gravity = Gravity.CENTER_HORIZONTAL;
-        f.setLayoutParams(p);
-        Ui.Icon note = Ui.icon(this, "note", sizeDp * 3 / 5, Color.BLACK);
-        f.addView(note, new FrameLayout.LayoutParams(Ui.dp(this, sizeDp * 3 / 5),
-                Ui.dp(this, sizeDp * 3 / 5), Gravity.CENTER));
-        return f;
+        return Ui.logo(this, sizeDp);
     }
 
     private void setRoot(View v) {
@@ -326,6 +319,12 @@ public class MainActivity extends Activity {
         return e;
     }
 
+    private TextView fieldLabel(String label) {
+        TextView t = Ui.text(this, label, 13, Ui.TEXT, true);
+        t.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 6));
+        return t;
+    }
+
     private void showLogin(final boolean register, String error) {
         inApp = false;
         ScrollView scroll = new ScrollView(this);
@@ -339,7 +338,7 @@ public class MainActivity extends Activity {
         card.setBackground(Ui.round(Ui.MAIN, 16, this));
         card.setPadding(Ui.dp(this, 24), Ui.dp(this, 28), Ui.dp(this, 24), Ui.dp(this, 28));
         card.addView(logoMark(64));
-        TextView title = Ui.text(this, I18n.t("login_title"), 24, Ui.TEXT, true);
+        TextView title = Ui.text(this, I18n.t(register ? "create_account" : "login_title"), 24, Ui.TEXT, true);
         title.setGravity(Gravity.CENTER);
         card.addView(title, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 16), 0, 0));
@@ -375,16 +374,19 @@ public class MainActivity extends Activity {
         card.addView(divider, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 20), 0, Ui.dp(this, 20)));
 
-        final EditText nameInput = input(I18n.t("display_name"), false);
+        final EditText nameInput = input(I18n.t("name_placeholder"), false);
         if (register) {
+            card.addView(fieldLabel(I18n.t("display_name")));
             card.addView(nameInput, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, Ui.dp(this, 12)));
         }
-        final EditText emailInput = input(I18n.t("email"), false);
+        card.addView(fieldLabel(I18n.t("email")));
+        final EditText emailInput = input(I18n.t("email_placeholder"), false);
         emailInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
         card.addView(emailInput, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, Ui.dp(this, 12)));
-        final EditText passInput = input(I18n.t("password"), true);
+        card.addView(fieldLabel(I18n.t("password")));
+        final EditText passInput = input(I18n.t("password_placeholder"), true);
         card.addView(passInput, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, Ui.dp(this, 16)));
 
@@ -394,7 +396,7 @@ public class MainActivity extends Activity {
             String email = emailInput.getText().toString().trim();
             String pass = passInput.getText().toString();
             if (email.isEmpty() || pass.isEmpty()) {
-                showError(errorBox, "Email dan password wajib diisi.");
+                showError(errorBox, I18n.t("email_password_required"));
                 return;
             }
             submit.setEnabled(false);
@@ -428,7 +430,7 @@ public class MainActivity extends Activity {
             forgot.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 6));
             forgot.setOnClickListener(v -> {
                 String email = emailInput.getText().toString().trim();
-                if (email.isEmpty()) { showError(errorBox, "Isi email dulu."); return; }
+                if (email.isEmpty()) { showError(errorBox, I18n.t("fill_email_first")); return; }
                 JSONObject payload = new JSONObject();
                 try { payload.put("email", email); } catch (Exception ignored) {}
                 Core.callAsync("authRecover", payload, new Core.Callback() {
@@ -458,13 +460,18 @@ public class MainActivity extends Activity {
         if (err == null || err.isEmpty()) return I18n.t("error");
         String low = err.toLowerCase(Locale.US);
         if (low.contains("invalid login") || low.contains("invalid credentials"))
-            return "Email atau password salah.";
-        if (low.contains("already registered") || low.contains("already exists"))
-            return "Email sudah terdaftar. Coba masuk.";
+            return I18n.t("auth_wrong");
         if (low.contains("email not confirmed"))
-            return "Email belum dikonfirmasi. Cek inbox kamu.";
-        if (low.contains("password"))
-            return "Password minimal 6 karakter.";
+            return I18n.t("auth_unconfirmed");
+        if (low.contains("already registered") || low.contains("already exists"))
+            return I18n.t("auth_registered");
+        if (low.contains("password") && (low.contains("least") || low.contains("weak")
+                || low.contains("short") || low.contains("6")))
+            return I18n.t("auth_password_short");
+        if (low.contains("provider") && low.contains("not enabled"))
+            return I18n.t("auth_provider_off");
+        if (low.contains("rate limit") || low.contains("too many"))
+            return I18n.t("auth_rate_limit");
         return err;
     }
 
@@ -478,7 +485,7 @@ public class MainActivity extends Activity {
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
                 } catch (Exception e) {
-                    showError(errorBox, "Tidak ada browser untuk membuka login Google.");
+                    showError(errorBox, I18n.t("no_browser"));
                 }
             }
             @Override public void onError(String err) { showError(errorBox, friendlyAuthError(err)); }
@@ -508,12 +515,26 @@ public class MainActivity extends Activity {
             });
             return true;
         }
-        if (fragment != null && fragment.contains("access_token=")) {
+        // Token bisa datang sebagai fragment (deep link langsung) atau
+        // query (halaman app-callback.html meneruskan fragment jadi query
+        // di URL intent). Terima dua-duanya.
+        String queryAccess = uri.getQueryParameter("access_token");
+        if ((fragment != null && fragment.contains("access_token="))
+                || (queryAccess != null && !queryAccess.isEmpty())) {
             Map<String, String> params = new HashMap<String, String>();
-            for (String pair : fragment.split("&")) {
-                int eq = pair.indexOf('=');
-                if (eq > 0) params.put(Uri.decode(pair.substring(0, eq)),
-                        Uri.decode(pair.substring(eq + 1)));
+            if (queryAccess != null) {
+                params.put("access_token", queryAccess);
+                String qr = uri.getQueryParameter("refresh_token");
+                if (qr != null) params.put("refresh_token", qr);
+                String qe = uri.getQueryParameter("expires_at");
+                if (qe != null) params.put("expires_at", qe);
+            }
+            if (fragment != null) {
+                for (String pair : fragment.split("&")) {
+                    int eq = pair.indexOf('=');
+                    if (eq > 0) params.put(Uri.decode(pair.substring(0, eq)),
+                            Uri.decode(pair.substring(eq + 1)));
+                }
             }
             final String access = params.get("access_token");
             if (access == null || access.isEmpty()) return false;
@@ -543,6 +564,14 @@ public class MainActivity extends Activity {
             return true;
         }
         String errDesc = uri.getQueryParameter("error_description");
+        if ((errDesc == null || errDesc.isEmpty()) && fragment != null) {
+            for (String pair : fragment.split("&")) {
+                int eq = pair.indexOf('=');
+                if (eq > 0 && "error_description".equals(Uri.decode(pair.substring(0, eq)))) {
+                    errDesc = Uri.decode(pair.substring(eq + 1));
+                }
+            }
+        }
         if (errDesc != null && !errDesc.isEmpty()) {
             showLogin(false, errDesc);
             return true;
@@ -699,14 +728,61 @@ public class MainActivity extends Activity {
                 14, Ui.MUTED, false);
         t.setGravity(Gravity.CENTER);
         col.addView(t);
-        TextView btn = Ui.pill(this, I18n.t("retry"), true, v -> { if (retry != null) retry.run(); });
-        LinearLayout.LayoutParams p = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        p.gravity = Gravity.CENTER_HORIZONTAL;
-        p.topMargin = Ui.dp(this, 14);
-        col.addView(btn, p);
+        // Tombol Coba lagi hanya bila handler retry benar-benar ada.
+        if (retry != null) {
+            TextView btn = Ui.pill(this, I18n.t("retry"), true, v -> retry.run());
+            LinearLayout.LayoutParams p = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            p.gravity = Gravity.CENTER_HORIZONTAL;
+            p.topMargin = Ui.dp(this, 14);
+            col.addView(btn, p);
+        }
         col.setPadding(Ui.dp(this, 16), Ui.dp(this, 32), Ui.dp(this, 16), Ui.dp(this, 32));
         return col;
+    }
+
+    /** Empty-state spesifik ala web: ikon + judul + penjelasan + CTA (bila ada). */
+    private View emptyView(String icon, String title, String sub,
+                           String ctaLabel, final Runnable cta) {
+        LinearLayout col = Ui.col(this);
+        col.setGravity(Gravity.CENTER);
+        FrameLayout icBox = new FrameLayout(this);
+        icBox.setBackground(Ui.round(Ui.ELEVATED, 999, this));
+        icBox.setLayoutParams(Ui.lp(Ui.dp(this, 64), Ui.dp(this, 64)));
+        Ui.Icon ic = Ui.icon(this, icon, 30, Ui.MUTED);
+        icBox.addView(ic, new FrameLayout.LayoutParams(
+                Ui.dp(this, 30), Ui.dp(this, 30), Gravity.CENTER));
+        LinearLayout.LayoutParams icp = Ui.lp(Ui.dp(this, 64), Ui.dp(this, 64));
+        icp.gravity = Gravity.CENTER_HORIZONTAL;
+        col.addView(icBox, icp);
+        TextView t = Ui.text(this, title, 18, Ui.TEXT, true);
+        t.setGravity(Gravity.CENTER);
+        col.addView(t, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 16), 0, 0));
+        if (sub != null && !sub.isEmpty()) {
+            TextView st = Ui.text(this, sub, 14, Ui.MUTED, false);
+            st.setGravity(Gravity.CENTER);
+            col.addView(st, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 6), 0, 0));
+        }
+        if (ctaLabel != null && cta != null) {
+            TextView btn = Ui.pill(this, ctaLabel, true, v -> cta.run());
+            LinearLayout.LayoutParams p = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            p.gravity = Gravity.CENTER_HORIZONTAL;
+            p.topMargin = Ui.dp(this, 16);
+            col.addView(btn, p);
+        }
+        col.setPadding(Ui.dp(this, 24), Ui.dp(this, 36), Ui.dp(this, 24), Ui.dp(this, 36));
+        return col;
+    }
+
+    private String fmt(String key, Object... args) {
+        return String.format(Locale.US, I18n.t(key), args);
+    }
+
+    private void toastFav(boolean now) {
+        toast(I18n.t(now ? "added_favorite" : "removed_favorite"));
     }
 
     private void toast(String msg) {
@@ -789,6 +865,17 @@ public class MainActivity extends Activity {
 
     /** Baris lagu: cover 48 radius 6, judul/artis, durasi, menu. */
     private View songRow(final Store.Song song, int number, final Runnable onClick) {
+        return songRowFull(song, number, null, onClick, null);
+    }
+
+    /** Baris lagu dengan aksi menu konteks khusus (playlist/antrean). */
+    private View songRowMenu(final Store.Song song, int number, final Runnable onClick,
+                             final Runnable menuAction) {
+        return songRowFull(song, number, null, onClick, menuAction);
+    }
+
+    private View songRowFull(final Store.Song song, int number, String subtitle,
+                             final Runnable onClick, final Runnable menuAction) {
         LinearLayout row = Ui.row(this);
         row.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 2), Ui.dp(this, 6));
         row.setMinimumHeight(Ui.dp(this, 60));
@@ -804,7 +891,8 @@ public class MainActivity extends Activity {
         boolean active = current != null && song.videoId.equals(current.videoId);
         texts.addView(Ui.ellipsize(Ui.text(this, song.title, 15,
                 active ? Ui.ACCENT : Ui.TEXT, false), 1));
-        texts.addView(Ui.ellipsize(Ui.text(this, song.artist, 13, Ui.MUTED, false), 1));
+        texts.addView(Ui.ellipsize(Ui.text(this,
+                subtitle == null ? song.artist : subtitle, 13, Ui.MUTED, false), 1));
         LinearLayout.LayoutParams tp = Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT);
         tp.weight = 1;
         tp.leftMargin = Ui.dp(this, 12);
@@ -814,7 +902,8 @@ public class MainActivity extends Activity {
             row.addView(dur, Ui.lpM(ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 6), 0, Ui.dp(this, 2), 0));
         }
-        row.addView(Ui.iconButton(this, "more", 22, Ui.MUTED, v -> showSongMenu(song)));
+        row.addView(Ui.iconButton(this, "more", 22, Ui.MUTED,
+                v -> { if (menuAction != null) menuAction.run(); else showSongMenu(song); }));
         row.setOnClickListener(v -> { if (onClick != null) onClick.run(); });
         return row;
     }
@@ -882,14 +971,14 @@ public class MainActivity extends Activity {
         return shelf(cards);
     }
 
-    /** Section katalog: list=true baris vertikal maks 10, selainnya rak. */
+    /** Section katalog: list=true baris vertikal maks 25, selainnya rak. */
     private void addSection(LinearLayout col, JSONObject section) {
         JSONArray items = section.optJSONArray("items");
         if (items == null || items.length() == 0) return;
         String title = section.optString("title");
         if (!title.isEmpty()) col.addView(sectionTitle(title));
         if (section.optBoolean("list")) {
-            int max = Math.min(items.length(), 10);
+            int max = Math.min(items.length(), 25);
             for (int i = 0; i < max; i++) {
                 JSONObject item = items.optJSONObject(i);
                 if (item != null) col.addView(itemRow(item));
@@ -912,13 +1001,13 @@ public class MainActivity extends Activity {
         LinearLayout col = Ui.col(this);
         ScrollView scroll = pageScroll(col);
 
-        SimpleDateFormat df = new SimpleDateFormat("EEEE, d MMMM yyyy",
+        SimpleDateFormat df = new SimpleDateFormat("EEEE, d MMMM",
                 "en".equals(I18n.lang) ? Locale.US : new Locale("id", "ID"));
         TextView date = Ui.text(this, df.format(new Date()), 13, Ui.MUTED, false);
         col.addView(date);
         int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
         String greet = hour < 11 ? I18n.t("good_morning")
-                : hour < 18 ? I18n.t("good_afternoon") : I18n.t("good_evening");
+                : hour < 16 ? I18n.t("good_afternoon") : I18n.t("good_evening");
         String name = store.displayName();
         TextView hello = Ui.text(this, greet + (name.isEmpty() ? "" : ", " + name), 26, Ui.TEXT, true);
         col.addView(hello, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -931,14 +1020,28 @@ public class MainActivity extends Activity {
         final LinearLayout catalog = Ui.col(this);
         col.addView(catalog);
         if (homeData != null) {
-            addSections(catalog, homeData.optJSONArray("sections"));
+            JSONArray homeSections = homeData.optJSONArray("sections");
+            if (homeSections == null || homeSections.length() == 0) {
+                catalog.addView(emptyView("note", I18n.t("empty_detail_title"),
+                        I18n.t("check_connection"), I18n.t("retry"),
+                        () -> { homeData = null; showTab("home"); }));
+            } else {
+                addSections(catalog, homeSections);
+            }
         } else {
             catalog.addView(loadingView());
             Core.callAsync("home", new JSONObject(), new Core.Callback() {
                 @Override public void onOk(JSONObject data) {
                     homeData = data;
                     catalog.removeAllViews();
-                    addSections(catalog, data.optJSONArray("sections"));
+                    JSONArray homeSections = data.optJSONArray("sections");
+                    if (homeSections == null || homeSections.length() == 0) {
+                        catalog.addView(emptyView("note", I18n.t("empty_detail_title"),
+                                I18n.t("check_connection"), I18n.t("retry"),
+                                () -> { homeData = null; showTab("home"); }));
+                    } else {
+                        addSections(catalog, homeSections);
+                    }
                 }
                 @Override public void onError(String err) {
                     catalog.removeAllViews();
@@ -998,12 +1101,21 @@ public class MainActivity extends Activity {
                         () -> playFromList(recent, idx, I18n.t("recently_played"), true)));
             }
         }
-        // Mix buat kamu (seed acak fav/riwayat)
+        // Mix buat kamu: seed dari favorit/paling sering/riwayat, judul
+        // menyebut seed, seed tidak ikut tampil, urutan radio apa adanya.
         List<Store.Song> pool = new ArrayList<Store.Song>();
         pool.addAll(store.favorites);
+        List<Map.Entry<String, Integer>> topPlayed =
+                new ArrayList<Map.Entry<String, Integer>>(store.playCounts.entrySet());
+        Collections.sort(topPlayed, (a, b) -> b.getValue() - a.getValue());
+        for (int i = 0; i < Math.min(10, topPlayed.size()); i++) {
+            Store.Song s = store.statSongs.get(topPlayed.get(i).getKey());
+            if (s != null) pool.add(s);
+        }
         pool.addAll(store.history);
+        pool.removeIf(s -> s.videoId.isEmpty());
         if (!pool.isEmpty()) {
-            final Store.Song mixSeed = pool.get(random.nextInt(pool.size()));
+            final Store.Song mixSeed = pool.get(random.nextInt(Math.min(5, pool.size())));
             final LinearLayout box = Ui.col(this);
             col.addView(box);
             JSONObject payload = new JSONObject();
@@ -1011,10 +1123,12 @@ public class MainActivity extends Activity {
             Core.callAsync("next", payload, new Core.Callback() {
                 @Override public void onOk(JSONObject data) {
                     List<Store.Song> songs = songsFromQueue(data.optJSONArray("queue"));
+                    songs.removeIf(s -> s.videoId.equals(mixSeed.videoId));
+                    if (songs.size() > 12) songs = new ArrayList<Store.Song>(songs.subList(0, 12));
                     if (songs.isEmpty()) return;
-                    Collections.shuffle(songs, random);
-                    box.addView(sectionTitle(I18n.t("mix_for_you")));
-                    box.addView(shelfSongs(songs, songs, I18n.t("mix_for_you")));
+                    String title = fmt("mix_based_fmt", mixSeed.title);
+                    box.addView(sectionTitle(title));
+                    box.addView(shelfSongs(songs, songs, title));
                 }
                 @Override public void onError(String err) {}
             });
@@ -1030,7 +1144,7 @@ public class MainActivity extends Activity {
         if (!store.favorites.isEmpty()) {
             List<Store.Song> favs = new ArrayList<Store.Song>(
                     store.favorites.subList(0, Math.min(12, store.favorites.size())));
-            col.addView(sectionTitle(I18n.t("liked_songs")));
+            col.addView(sectionTitle(I18n.t("liked_songs_shelf")));
             col.addView(shelfSongs(favs, favs, I18n.t("liked_songs")));
         }
         // Playlist kamu
@@ -1113,6 +1227,11 @@ public class MainActivity extends Activity {
         ip.weight = 1;
         ip.leftMargin = Ui.dp(this, 10);
         bar.addView(input, ip);
+        final FrameLayout clearBtn = Ui.iconButton(this, "x", 20, Ui.MUTED, v -> {
+            input.setText("");
+        });
+        clearBtn.setVisibility(searchQuery.isEmpty() ? View.GONE : View.VISIBLE);
+        bar.addView(clearBtn);
         col.addView(bar);
 
         final LinearLayout body = Ui.col(this);
@@ -1124,6 +1243,7 @@ public class MainActivity extends Activity {
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void afterTextChanged(Editable s) {
                 final String q = s.toString().trim();
+                clearBtn.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
                 if (suggestTask[0] != null) handler.removeCallbacks(suggestTask[0]);
                 if (q.isEmpty()) {
                     searchQuery = "";
@@ -1143,6 +1263,8 @@ public class MainActivity extends Activity {
 
         if (searchData != null && !searchQuery.isEmpty()) {
             renderSearchResults(body);
+        } else if (!searchQuery.isEmpty()) {
+            doSearch(searchQuery, body);
         } else {
             renderSearchHome(body, input);
         }
@@ -1152,24 +1274,65 @@ public class MainActivity extends Activity {
     private void renderSearchHome(final LinearLayout body, final EditText input) {
         body.removeAllViews();
         if (!store.searchRecents.isEmpty()) {
-            body.addView(sectionTitle(I18n.t("recent_searches")));
+            LinearLayout head = Ui.row(this);
+            TextView ht = sectionTitle(I18n.t("recent_searches"));
+            LinearLayout.LayoutParams hp = Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT);
+            hp.weight = 1;
+            head.addView(ht, hp);
+            TextView clearAll = Ui.text(this, I18n.t("clear"), 13, Ui.ACCENT, true);
+            clearAll.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
+            clearAll.setOnClickListener(v -> {
+                store.clearSearchRecents();
+                renderSearchHome(body, input);
+            });
+            head.addView(clearAll);
+            body.addView(head);
             HorizontalScrollView hs = new HorizontalScrollView(this);
             hs.setHorizontalScrollBarEnabled(false);
             LinearLayout row = Ui.row(this);
-            for (final String q : store.searchRecents) {
-                TextView chip = Ui.chip(this, q, false, v -> {
+            for (final String q : new ArrayList<String>(store.searchRecents)) {
+                LinearLayout chipBox = Ui.row(this);
+                chipBox.setBackground(Ui.round(Ui.ELEVATED, 999, this));
+                chipBox.setPadding(Ui.dp(this, 14), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
+                chipBox.setMinimumHeight(Ui.dp(this, 40));
+                chipBox.addView(Ui.icon(this, "clock", 16, Ui.MUTED));
+                TextView chipText = Ui.text(this, q, 13, Ui.TEXT, true);
+                chipText.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
+                chipText.setOnClickListener(v -> {
                     input.setText(q);
                     doSearch(q, body);
                 });
-                LinearLayout.LayoutParams p = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT,
+                chipBox.addView(chipText);
+                FrameLayout xBtn = new FrameLayout(this);
+                xBtn.setLayoutParams(Ui.lp(Ui.dp(this, 36), Ui.dp(this, 36)));
+                Ui.Icon xIcon = Ui.icon(this, "x", 16, Ui.MUTED);
+                xBtn.addView(xIcon, new FrameLayout.LayoutParams(
+                        Ui.dp(this, 16), Ui.dp(this, 16), Gravity.CENTER));
+                xBtn.setOnClickListener(v -> {
+                    store.removeSearchRecent(q);
+                    renderSearchHome(body, input);
+                });
+                chipBox.addView(xBtn);
+                LinearLayout.LayoutParams cp = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT);
-                p.rightMargin = Ui.dp(this, 8);
-                row.addView(chip, p);
+                cp.rightMargin = Ui.dp(this, 8);
+                row.addView(chipBox, cp);
             }
             hs.addView(row);
             body.addView(hs);
         }
-        body.addView(sectionTitle(I18n.t("explore_all")));
+        // Baru diputar: 6 lagu di atas mood (ala web).
+        if (!store.history.isEmpty()) {
+            body.addView(sectionTitle(I18n.t("recently_played")));
+            final List<Store.Song> recent = new ArrayList<Store.Song>(
+                    store.history.subList(0, Math.min(6, store.history.size())));
+            for (int i = 0; i < recent.size(); i++) {
+                final int idx = i;
+                body.addView(songRow(recent.get(i), 0,
+                        () -> playFromList(recent, idx, I18n.t("recently_played"), true)));
+            }
+        }
+        body.addView(sectionTitle(I18n.t("browse_all")));
         final LinearLayout grid = Ui.col(this);
         body.addView(grid);
         if (moodsData != null) {
@@ -1184,7 +1347,9 @@ public class MainActivity extends Activity {
                 }
                 @Override public void onError(String err) {
                     grid.removeAllViews();
-                    grid.addView(errorView(err, () -> showTab("search")));
+                    grid.addView(emptyView("search", I18n.t("empty_moods_title"),
+                            I18n.t("check_connection"), I18n.t("retry"),
+                            () -> showTab("search")));
                 }
             });
         }
@@ -1275,7 +1440,9 @@ public class MainActivity extends Activity {
             }
             @Override public void onError(String err) {
                 body.removeAllViews();
-                body.addView(errorView(err, () -> doSearch(q, body)));
+                body.addView(emptyView("search", I18n.t("search_failed"),
+                        err == null || err.isEmpty() ? I18n.t("try_again_moment") : err,
+                        I18n.t("retry"), () -> doSearch(q, body)));
             }
         });
     }
@@ -1306,14 +1473,17 @@ public class MainActivity extends Activity {
 
         JSONArray sections = searchData == null ? null : searchData.optJSONArray("sections");
         if (sections == null || sections.length() == 0) {
-            body.addView(errorView(I18n.t("empty_here"), null));
+            body.addView(emptyView("search", I18n.t("empty_search_title"),
+                    I18n.t("empty_search_sub"), null, null));
             return;
         }
+        boolean anyRendered = false;
         for (int i = 0; i < sections.length(); i++) {
             JSONObject section = sections.optJSONObject(i);
             if (section == null) continue;
             JSONArray items = section.optJSONArray("items");
             if (items == null || items.length() == 0) continue;
+            anyRendered = true;
             String title = section.optString("title");
             boolean top = i == 0 && (title.toLowerCase(Locale.US).contains("top")
                     || title.toLowerCase(Locale.US).contains("teratas"));
@@ -1321,7 +1491,7 @@ public class MainActivity extends Activity {
                 body.addView(sectionTitle(I18n.t("top_result")));
                 JSONObject first = items.optJSONObject(0);
                 if (first != null) body.addView(topResultCard(first));
-                for (int j = 1; j < Math.min(items.length(), 10); j++) {
+                for (int j = 1; j < Math.min(items.length(), 50); j++) {
                     JSONObject item = items.optJSONObject(j);
                     if (item != null) body.addView(itemRow(item));
                 }
@@ -1336,7 +1506,7 @@ public class MainActivity extends Activity {
                 }
                 if (!title.isEmpty()) body.addView(sectionTitle(title));
                 if (mostlySongs) {
-                    for (int j = 0; j < Math.min(items.length(), 10); j++) {
+                    for (int j = 0; j < Math.min(items.length(), 50); j++) {
                         JSONObject item = items.optJSONObject(j);
                         if (item != null) body.addView(itemRow(item));
                     }
@@ -1344,6 +1514,10 @@ public class MainActivity extends Activity {
                     body.addView(shelfItems(items));
                 }
             }
+        }
+        if (!anyRendered) {
+            body.addView(emptyView("search", I18n.t("empty_search_title"),
+                    I18n.t("empty_search_sub"), null, null));
         }
     }
 
@@ -1373,26 +1547,52 @@ public class MainActivity extends Activity {
     private View buildCharts() {
         LinearLayout col = Ui.col(this);
         ScrollView scroll = pageScroll(col);
-        col.addView(Ui.text(this, I18n.t("charts"), 26, Ui.TEXT, true));
+        SimpleDateFormat df = new SimpleDateFormat("EEEE, d MMMM",
+                "en".equals(I18n.lang) ? Locale.US : new Locale("id", "ID"));
+        col.addView(Ui.text(this, df.format(new Date()), 13, Ui.MUTED, false));
+        col.addView(Ui.text(this, I18n.t("charts"), 26, Ui.TEXT, true),
+                Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 4), 0, 0));
         final LinearLayout body = Ui.col(this);
         col.addView(body);
         if (chartsData != null) {
-            addSections(body, chartsData.optJSONArray("sections"));
+            renderCharts(body);
         } else {
             body.addView(loadingView());
             Core.callAsync("charts", new JSONObject(), new Core.Callback() {
                 @Override public void onOk(JSONObject data) {
                     chartsData = data;
                     body.removeAllViews();
-                    addSections(body, data.optJSONArray("sections"));
+                    renderCharts(body);
                 }
                 @Override public void onError(String err) {
                     body.removeAllViews();
-                    body.addView(errorView(err, () -> showTab("charts")));
+                    body.addView(emptyView("chart", I18n.t("empty_charts_title"),
+                            err == null || err.isEmpty() ? I18n.t("try_again_moment") : err,
+                            I18n.t("retry"), () -> { chartsData = null; showTab("charts"); }));
                 }
             });
         }
         return scroll;
+    }
+
+    private void renderCharts(LinearLayout body) {
+        JSONArray sections = chartsData == null ? null : chartsData.optJSONArray("sections");
+        boolean any = false;
+        if (sections != null) {
+            for (int i = 0; i < sections.length(); i++) {
+                JSONObject sec = sections.optJSONObject(i);
+                JSONArray items = sec == null ? null : sec.optJSONArray("items");
+                if (items != null && items.length() > 0) { any = true; break; }
+            }
+        }
+        if (!any) {
+            body.addView(emptyView("chart", I18n.t("empty_charts_title"),
+                    I18n.t("try_again_moment"), I18n.t("retry"),
+                    () -> { chartsData = null; showTab("charts"); }));
+            return;
+        }
+        addSections(body, sections);
     }
 
     // ================= Detail =================
@@ -1463,6 +1663,7 @@ public class MainActivity extends Activity {
             TextView shuffleBtn = Ui.pill(this, I18n.t("shuffle"), false, v -> {
                 store.shuffle = true;
                 store.save();
+                toast(I18n.t("shuffle_on"));
                 playFromList(tracks, random.nextInt(tracks.size()), fTitle, true);
             });
             LinearLayout.LayoutParams sp = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1496,7 +1697,22 @@ public class MainActivity extends Activity {
             body.addView(songRow(tracks.get(i), i + 1,
                     () -> playFromList(tracks, idx, fTitle, true)));
         }
-        addSections(body, data.optJSONArray("sections"));
+        JSONArray detailSections = data.optJSONArray("sections");
+        boolean hasSections = false;
+        if (detailSections != null) {
+            for (int i = 0; i < detailSections.length(); i++) {
+                JSONObject sec = detailSections.optJSONObject(i);
+                JSONArray items = sec == null ? null : sec.optJSONArray("items");
+                if (items != null && items.length() > 0) { hasSections = true; break; }
+            }
+        }
+        if (tracks.isEmpty() && !hasSections) {
+            body.addView(emptyView("note", I18n.t("empty_detail_title"),
+                    I18n.t("empty_detail_sub"), I18n.t("go_home"),
+                    () -> showTab("home")));
+        } else {
+            addSections(body, detailSections);
+        }
     }
 
     private String kickerFor(String type, String browseId) {
@@ -1602,7 +1818,8 @@ public class MainActivity extends Activity {
         } else {
             col.addView(detailHeader(playlist == null ? title : playlist.id, thumb, false,
                     I18n.t("playlists"), title,
-                    tracks.size() + I18n.t("songs_count_suffix"), ""));
+                    tracks.size() + I18n.t("songs_count_suffix")
+                            + " · " + I18n.t("local_playlist"), ""));
         }
         LinearLayout actions = Ui.row(this);
         actions.setGravity(Gravity.CENTER);
@@ -1612,6 +1829,7 @@ public class MainActivity extends Activity {
             TextView shuffleBtn = Ui.pill(this, I18n.t("shuffle"), false, v -> {
                 store.shuffle = true;
                 store.save();
+                toast(I18n.t("shuffle_on"));
                 playFromList(snapshot, random.nextInt(snapshot.size()), title, true);
             });
             LinearLayout.LayoutParams sp = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1628,9 +1846,9 @@ public class MainActivity extends Activity {
             rp.leftMargin = Ui.dp(this, 12);
             actions.addView(rename, rp);
             TextView delete = Ui.pill(this, I18n.t("delete"), false,
-                    v -> confirmDialog(I18n.t("delete") + " \"" + playlist.name + "\"?", () -> {
+                    v -> confirmDialog(fmt("delete_playlist_fmt", playlist.name), () -> {
                         store.deletePlaylist(playlist);
-                        toast(I18n.t("removed_toast"));
+                        toast(I18n.t("playlist_deleted"));
                         showTab("library");
                     }));
             LinearLayout.LayoutParams dp2 = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1641,13 +1859,30 @@ public class MainActivity extends Activity {
         col.addView(actions, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 18), 0, Ui.dp(this, 10)));
         if (tracks.isEmpty()) {
-            col.addView(errorView(I18n.t("empty_here"), null));
+            if (liked) {
+                col.addView(emptyView("heart", I18n.t("empty_liked_title"),
+                        I18n.t("empty_liked_sub"), I18n.t("find_songs"),
+                        () -> showTab("search")));
+            } else {
+                col.addView(emptyView("note", I18n.t("empty_playlist_title"),
+                        I18n.t("empty_playlist_sub"), I18n.t("find_songs"),
+                        () -> showTab("search")));
+            }
         } else {
             final List<Store.Song> snapshot = new ArrayList<Store.Song>(tracks);
             for (int i = 0; i < snapshot.size(); i++) {
                 final int idx = i;
-                col.addView(songRow(snapshot.get(i), i + 1,
-                        () -> playFromList(snapshot, idx, title, true)));
+                final Store.Song song = snapshot.get(i);
+                if (playlist != null) {
+                    col.addView(songRowMenu(song, i + 1,
+                            () -> playFromList(snapshot, idx, title, true),
+                            () -> showSongMenuInPlaylist(song, playlist, idx,
+                                    () -> openLocalDetail(playlist.name, playlist.tracks,
+                                            playlist, false, false))));
+                } else {
+                    col.addView(songRow(song, i + 1,
+                            () -> playFromList(snapshot, idx, title, true)));
+                }
             }
         }
         setContent(scroll, push);
@@ -1657,7 +1892,7 @@ public class MainActivity extends Activity {
     private View buildLibrary() {
         LinearLayout col = Ui.col(this);
         ScrollView scroll = pageScroll(col);
-        col.addView(Ui.text(this, I18n.t("library"), 26, Ui.TEXT, true),
+        col.addView(Ui.text(this, I18n.t("library_title"), 26, Ui.TEXT, true),
                 Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, Ui.dp(this, 14)));
         HorizontalScrollView hs = new HorizontalScrollView(this);
@@ -1682,8 +1917,8 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, Ui.dp(this, 8)));
 
         if ("playlists".equals(libraryTab)) buildLibraryPlaylists(col);
-        else if ("favorites".equals(libraryTab)) buildSongListTab(col, store.favorites, I18n.t("liked_songs"));
-        else if ("history".equals(libraryTab)) buildSongListTab(col, store.history, I18n.t("history"));
+        else if ("favorites".equals(libraryTab)) buildSongListTab(col, store.favorites, I18n.t("liked_songs"), "favorites");
+        else if ("history".equals(libraryTab)) buildSongListTab(col, store.history, I18n.t("history"), "history");
         else if ("saved".equals(libraryTab)) buildSavedTab(col);
         else buildStatsTab(col);
         return scroll;
@@ -1732,7 +1967,8 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, Ui.dp(this, 12)));
 
         if (store.playlists.isEmpty()) {
-            col.addView(errorView(I18n.t("empty_here"), null));
+            col.addView(emptyView("note", I18n.t("no_playlists_yet"),
+                    I18n.t("empty_playlists_sub"), null, null));
         }
         for (final Store.Playlist p : store.playlists) {
             LinearLayout row = Ui.row(this);
@@ -1756,9 +1992,18 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void buildSongListTab(LinearLayout col, List<Store.Song> songs, final String context) {
+    private void buildSongListTab(LinearLayout col, List<Store.Song> songs,
+                                  final String context, String kind) {
         if (songs.isEmpty()) {
-            col.addView(errorView(I18n.t("empty_here"), null));
+            if ("history".equals(kind)) {
+                col.addView(emptyView("clock", I18n.t("empty_history_title"),
+                        I18n.t("empty_history_sub"), I18n.t("browse_home"),
+                        () -> showTab("home")));
+            } else {
+                col.addView(emptyView("heart", I18n.t("empty_liked_title"),
+                        I18n.t("empty_liked_sub"), I18n.t("find_songs"),
+                        () -> showTab("search")));
+            }
             return;
         }
         final List<Store.Song> snapshot = new ArrayList<Store.Song>(songs);
@@ -1770,6 +2015,7 @@ public class MainActivity extends Activity {
         TextView shuffleBtn = Ui.pill(this, I18n.t("shuffle"), false, v -> {
             store.shuffle = true;
             store.save();
+            toast(I18n.t("shuffle_on"));
             playFromList(snapshot, random.nextInt(snapshot.size()), context, true);
         });
         LinearLayout.LayoutParams sp = Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1787,7 +2033,9 @@ public class MainActivity extends Activity {
 
     private void buildSavedTab(LinearLayout col) {
         if (store.saved.isEmpty()) {
-            col.addView(errorView(I18n.t("empty_here"), null));
+            col.addView(emptyView("bookmark", I18n.t("empty_saved_title"),
+                    I18n.t("empty_saved_sub"), I18n.t("browse_moods"),
+                    () -> showTab("search")));
             return;
         }
         LinearLayout row = null;
@@ -1807,6 +2055,12 @@ public class MainActivity extends Activity {
     }
 
     private void buildStatsTab(LinearLayout col) {
+        col.addView(Ui.text(this, I18n.t("stats_subtitle"), 13, Ui.MUTED, false),
+                Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 8), 0, 0));
+        col.addView(Ui.text(this, I18n.t("stats_title"), 22, Ui.TEXT, true),
+                Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 2), 0, Ui.dp(this, 4)));
         // 4 kartu angka
         LinearLayout row1 = Ui.row(this);
         row1.addView(statCard(String.valueOf(store.totalPlays), I18n.t("total_plays")), weightLp());
@@ -1816,67 +2070,88 @@ public class MainActivity extends Activity {
         row1.addView(c2, p2);
         col.addView(row1, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 8), 0, 0));
-        java.util.Set<String> artists = new java.util.HashSet<String>();
-        for (Store.Song s : store.statSongs.values())
-            if (!s.artist.isEmpty()) artists.add(s.artist);
+        // Artis teratas (artis pertama saja, ala web)
+        Map<String, Integer> byArtist = new HashMap<String, Integer>();
+        for (Map.Entry<String, Integer> e : store.playCounts.entrySet()) {
+            Store.Song s = store.statSongs.get(e.getKey());
+            String artist = s == null ? "" : s.artist.split(",")[0].trim();
+            if (artist.isEmpty()) artist = I18n.t("unknown_artist");
+            Integer c = byArtist.get(artist);
+            byArtist.put(artist, (c == null ? 0 : c) + e.getValue());
+        }
         LinearLayout row2 = Ui.row(this);
         row2.addView(statCard(String.valueOf(store.statSongs.size()), I18n.t("unique_songs")), weightLp());
-        View c4 = statCard(String.valueOf(artists.size()), I18n.t("artists"));
+        View c4 = statCard(String.valueOf(byArtist.size()), I18n.t("artists"));
         LinearLayout.LayoutParams p4 = weightLp();
         p4.leftMargin = Ui.dp(this, 12);
         row2.addView(c4, p4);
         col.addView(row2, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 12), 0, 0));
 
-        // Artis teratas
-        Map<String, Integer> byArtist = new HashMap<String, Integer>();
-        for (Map.Entry<String, Integer> e : store.playCounts.entrySet()) {
-            Store.Song s = store.statSongs.get(e.getKey());
-            if (s == null || s.artist.isEmpty()) continue;
-            Integer c = byArtist.get(s.artist);
-            byArtist.put(s.artist, (c == null ? 0 : c) + e.getValue());
-        }
         List<Map.Entry<String, Integer>> artistList =
                 new ArrayList<Map.Entry<String, Integer>>(byArtist.entrySet());
         Collections.sort(artistList, (a, b) -> b.getValue() - a.getValue());
         if (!artistList.isEmpty()) {
             col.addView(sectionTitle(I18n.t("top_artists")));
+            int maxPlays = Math.max(1, artistList.get(0).getValue());
             int max = Math.min(artistList.size(), 10);
             for (int i = 0; i < max; i++) {
                 Map.Entry<String, Integer> e = artistList.get(i);
                 LinearLayout row = Ui.row(this);
-                row.setMinimumHeight(Ui.dp(this, 52));
+                row.setMinimumHeight(Ui.dp(this, 44));
                 row.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
-                TextView num = Ui.text(this, String.valueOf(i + 1), 15, Ui.MUTED, true);
+                TextView num = Ui.text(this, String.valueOf(i + 1), 14, Ui.MUTED, true);
                 num.setGravity(Gravity.CENTER);
-                row.addView(num, Ui.lp(Ui.dp(this, 32), ViewGroup.LayoutParams.WRAP_CONTENT));
-                TextView name = Ui.ellipsize(Ui.text(this, e.getKey(), 15, Ui.TEXT, false), 1);
+                row.addView(num, Ui.lp(Ui.dp(this, 28), ViewGroup.LayoutParams.WRAP_CONTENT));
+                TextView name = Ui.ellipsize(Ui.text(this, e.getKey(), 14, Ui.TEXT, false), 1);
                 LinearLayout.LayoutParams np = Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT);
                 np.weight = 1;
                 row.addView(name, np);
-                row.addView(Ui.text(this, e.getValue() + "×", 14, Ui.MUTED, false));
+                // Bar proporsi terhadap artis teratas.
+                FrameLayout track = new FrameLayout(this);
+                track.setBackground(Ui.round(Ui.ELEVATED, 999, this));
+                int trackW = Ui.dp(this, 90);
+                track.setLayoutParams(Ui.lpM(trackW, Ui.dp(this, 8),
+                        Ui.dp(this, 10), 0, Ui.dp(this, 10), 0));
+                View fill = new View(this);
+                fill.setBackground(Ui.round(Ui.ACCENT, 999, this));
+                int fillW = Math.max(Ui.dp(this, 8),
+                        Math.round(trackW * (float) e.getValue() / maxPlays));
+                track.addView(fill, new FrameLayout.LayoutParams(fillW, Ui.dp(this, 8)));
+                row.addView(track);
+                row.addView(Ui.text(this, String.valueOf(e.getValue()), 14, Ui.MUTED, false));
                 col.addView(row);
             }
         }
-        // Paling sering diputar
+        // Paling sering diputar: 20 lagu, subjudul artis · n putaran · m menit
         List<Map.Entry<String, Integer>> songList =
                 new ArrayList<Map.Entry<String, Integer>>(store.playCounts.entrySet());
         Collections.sort(songList, (a, b) -> b.getValue() - a.getValue());
         if (!songList.isEmpty()) {
             col.addView(sectionTitle(I18n.t("most_played")));
-            List<Store.Song> top = new ArrayList<Store.Song>();
-            int max = Math.min(songList.size(), 10);
+            final List<Store.Song> top = new ArrayList<Store.Song>();
+            final List<Integer> topCounts = new ArrayList<Integer>();
+            int max = Math.min(songList.size(), 20);
             for (int i = 0; i < max; i++) {
                 Store.Song s = store.statSongs.get(songList.get(i).getKey());
-                if (s != null) top.add(s);
+                if (s != null) { top.add(s); topCounts.add(songList.get(i).getValue()); }
             }
             for (int i = 0; i < top.size(); i++) {
                 final int idx = i;
-                col.addView(songRow(top.get(i), i + 1,
-                        () -> playFromList(top, idx, I18n.t("most_played"), true)));
+                Store.Song s = top.get(i);
+                Long secs = store.statSecs.get(s.videoId);
+                long mins = secs == null ? 0 : Math.round(secs / 60.0);
+                String sub = s.artist + " · " + topCounts.get(i) + " " + I18n.t("plays_suffix")
+                        + (mins > 0 ? " · " + mins + " " + I18n.t("minutes") : "");
+                col.addView(songRowFull(s, i + 1, sub,
+                        () -> playFromList(top, idx, I18n.t("most_played"), true), null));
             }
         }
-        if (store.totalPlays == 0) col.addView(errorView(I18n.t("empty_here"), null));
+        if (store.totalPlays == 0) {
+            col.addView(emptyView("chart", I18n.t("empty_stats_title"),
+                    I18n.t("empty_stats_sub"), I18n.t("browse_home"),
+                    () -> showTab("home")));
+        }
     }
 
     private LinearLayout.LayoutParams weightLp() {
@@ -1909,25 +2184,79 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    // Menu konteks custom: baris bisa nonaktif (mis. Naikkan di posisi pertama).
+    private static class MenuEntry {
+        final String label;
+        final boolean enabled;
+        final Runnable action;
+        MenuEntry(String label, Runnable action) { this(label, true, action); }
+        MenuEntry(String label, boolean enabled, Runnable action) {
+            this.label = label; this.enabled = enabled; this.action = action;
+        }
+    }
+
+    private void showMenuDialog(String title, List<MenuEntry> entries) {
+        LinearLayout wrap = Ui.col(this);
+        wrap.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
+        final AlertDialog[] holder = new AlertDialog[1];
+        for (final MenuEntry e : entries) {
+            TextView row = Ui.text(this, e.label, 16, Ui.TEXT, false);
+            row.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14));
+            row.setMinHeight(Ui.dp(this, 52));
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            if (!e.enabled) {
+                row.setAlpha(0.35f);
+            } else {
+                row.setOnClickListener(v -> {
+                    if (holder[0] != null) holder[0].dismiss();
+                    if (e.action != null) e.action.run();
+                });
+            }
+            wrap.addView(row, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(wrap);
+        holder[0] = dialogBuilder().setTitle(title).setView(scroll).create();
+        holder[0].show();
+    }
+
+    private void goToArtist(Store.Song song) {
+        if (song == null) return;
+        closeNowPlaying();
+        if (!song.artistBrowseId.isEmpty()) {
+            JSONObject seed = new JSONObject();
+            try {
+                seed.put("type", "artist");
+                seed.put("title", song.artist);
+            } catch (Exception ignored) {}
+            openCatalogDetail(song.artistBrowseId, "", seed);
+        } else if (!song.artist.isEmpty()) {
+            searchQuery = song.artist.split(",")[0].trim();
+            searchFilter = "all";
+            searchData = null;
+            showTab("search");
+        }
+    }
+
     private void showNewPlaylist(final Store.Song addAfter) {
-        final EditText input = input(I18n.t("playlist_name"), false);
+        final EditText input = input(I18n.t("my_playlist"), false);
         LinearLayout wrap = Ui.col(this);
         wrap.setPadding(Ui.dp(this, 20), Ui.dp(this, 12), Ui.dp(this, 20), 0);
+        wrap.addView(fieldLabel(I18n.t("playlist_name")));
         wrap.addView(input);
         dialogBuilder()
-                .setTitle(I18n.t("new_playlist"))
+                .setTitle(I18n.t("create_playlist"))
                 .setView(wrap)
                 .setPositiveButton(I18n.t("create"), (d, w) -> {
                     String name = input.getText().toString().trim();
-                    if (name.isEmpty()) name = "Playlist " + (store.playlists.size() + 1);
+                    if (name.isEmpty()) return;
                     Store.Playlist p = store.createPlaylist(name, null);
                     if (addAfter != null) {
-                        p.tracks.add(addAfter);
-                        store.save();
-                        store.pushPlaylistTracks(p);
-                        toast(I18n.t("saved_toast"));
+                        store.addToPlaylist(p, addAfter);
+                        toast(fmt("added_to_fmt", name));
                     } else {
-                        toast(I18n.t("saved_toast"));
+                        toast(fmt("created_playlist_fmt", name));
                         if ("library".equals(tab)) showTab("library");
                     }
                 })
@@ -1941,15 +2270,16 @@ public class MainActivity extends Activity {
         input.setSelection(input.getText().length());
         LinearLayout wrap = Ui.col(this);
         wrap.setPadding(Ui.dp(this, 20), Ui.dp(this, 12), Ui.dp(this, 20), 0);
+        wrap.addView(fieldLabel(I18n.t("playlist_name")));
         wrap.addView(input);
         dialogBuilder()
-                .setTitle(I18n.t("rename"))
+                .setTitle(I18n.t("rename_playlist"))
                 .setView(wrap)
                 .setPositiveButton(I18n.t("save"), (d, w) -> {
                     String name = input.getText().toString().trim();
                     if (!name.isEmpty()) {
                         store.renamePlaylist(playlist, name);
-                        toast(I18n.t("saved_toast"));
+                        toast(I18n.t("playlist_renamed"));
                         if (after != null) after.run();
                     }
                 })
@@ -1958,177 +2288,513 @@ public class MainActivity extends Activity {
     }
 
     private void showPlaylistMenu(final Store.Playlist p) {
-        String[] items = {I18n.t("play"), I18n.t("shuffle"), I18n.t("rename"), I18n.t("delete")};
-        dialogBuilder().setTitle(p.name).setItems(items, (d, which) -> {
-            if (which == 0 && !p.tracks.isEmpty()) playFromList(p.tracks, 0, p.name, true);
-            else if (which == 1 && !p.tracks.isEmpty()) {
-                store.shuffle = true;
-                store.save();
-                playFromList(p.tracks, random.nextInt(p.tracks.size()), p.name, true);
-            } else if (which == 2) {
-                showRenamePlaylist(p, () -> { if ("library".equals(tab)) showTab("library"); });
-            } else if (which == 3) {
-                confirmDialog(I18n.t("delete") + " \"" + p.name + "\"?", () -> {
+        List<MenuEntry> entries = new ArrayList<MenuEntry>();
+        entries.add(new MenuEntry(I18n.t("play"), !p.tracks.isEmpty(),
+                () -> playFromList(p.tracks, 0, p.name, true)));
+        entries.add(new MenuEntry(I18n.t("shuffle"), !p.tracks.isEmpty(), () -> {
+            store.shuffle = true;
+            store.save();
+            toast(I18n.t("shuffle_on"));
+            playFromList(p.tracks, random.nextInt(p.tracks.size()), p.name, true);
+        }));
+        entries.add(new MenuEntry(I18n.t("rename"),
+                () -> showRenamePlaylist(p, () -> { if ("library".equals(tab)) showTab("library"); })));
+        entries.add(new MenuEntry(I18n.t("delete"),
+                () -> confirmDialog(fmt("delete_playlist_fmt", p.name), () -> {
                     store.deletePlaylist(p);
-                    toast(I18n.t("removed_toast"));
+                    toast(I18n.t("playlist_deleted"));
                     if ("library".equals(tab)) showTab("library");
-                });
-            }
-        }).show();
+                })));
+        showMenuDialog(p.name, entries);
     }
 
     private void showSongMenu(final Store.Song song) {
-        boolean fav = store.isFavorite(song.videoId);
-        List<String> items = new ArrayList<String>();
-        items.add(I18n.t("play_next"));
-        items.add(I18n.t("add_to_queue"));
-        items.add((fav ? "✓ " : "") + I18n.t("favorite"));
-        items.add(I18n.t("add_to_playlist"));
-        items.add(I18n.t("download"));
-        items.add(I18n.t("share"));
-        if (!song.artistBrowseId.isEmpty()) items.add(I18n.t("go_to_artist"));
-        dialogBuilder().setTitle(song.title)
-                .setItems(items.toArray(new String[0]), (d, which) -> {
-                    switch (which) {
-                        case 0: playNext(song); break;
-                        case 1: addToQueue(song); break;
-                        case 2: {
-                            boolean now = store.toggleFavorite(song);
-                            toast(now ? I18n.t("saved_toast") : I18n.t("removed_toast"));
-                            refreshPlayerUi();
-                            break;
-                        }
-                        case 3: showAddToPlaylist(song); break;
-                        case 4: downloadSong(song); break;
-                        case 5: shareSong(song); break;
-                        case 6: {
-                            JSONObject seed = new JSONObject();
-                            try {
-                                seed.put("type", "artist");
-                                seed.put("title", song.artist);
-                            } catch (Exception ignored) {}
-                            closeNowPlaying();
-                            openCatalogDetail(song.artistBrowseId, "", seed);
-                            break;
-                        }
-                    }
-                }).show();
+        showSongMenuCtx(song, null, -1, null, -1, null);
     }
 
+    private void showSongMenuInPlaylist(final Store.Song song, Store.Playlist playlist,
+                                        int index, Runnable refresh) {
+        showSongMenuCtx(song, playlist, index, refresh, -1, null);
+    }
+
+    private void showSongMenuInQueue(final Store.Song song, int userIndex, Runnable refresh) {
+        showSongMenuCtx(song, null, -1, null, userIndex, refresh);
+    }
+
+    /** Menu lagu ala web; konteks playlist/antrean menambah Naikkan/Turunkan/Hapus. */
+    private void showSongMenuCtx(final Store.Song song, final Store.Playlist playlist,
+                                 final int plIndex, final Runnable plRefresh,
+                                 final int queueIndex, final Runnable queueRefresh) {
+        boolean fav = store.isFavorite(song.videoId);
+        List<MenuEntry> entries = new ArrayList<MenuEntry>();
+        entries.add(new MenuEntry(I18n.t("play_next"), () -> playNext(song)));
+        entries.add(new MenuEntry(I18n.t("add_to_queue"), () -> addToQueue(song)));
+        entries.add(new MenuEntry(I18n.t(fav ? "favorited" : "favorite"), () -> {
+            boolean now = store.toggleFavorite(song);
+            toastFav(now);
+            refreshPlayerUi();
+        }));
+        entries.add(new MenuEntry(I18n.t("add_to_playlist"), () -> showAddToPlaylist(song)));
+        entries.add(new MenuEntry(I18n.t("download"), () -> downloadSong(song)));
+        entries.add(new MenuEntry(I18n.t("share"), () -> shareSong(song)));
+        if (!song.artistBrowseId.isEmpty() || !song.artist.isEmpty()) {
+            entries.add(new MenuEntry(I18n.t("go_to_artist"), () -> goToArtist(song)));
+        }
+        if (queueIndex >= 0) {
+            entries.add(new MenuEntry(I18n.t("move_up"), queueIndex > 0, () -> {
+                if (queueIndex < userQueue.size()) {
+                    Store.Song item = userQueue.remove(queueIndex);
+                    userQueue.add(queueIndex - 1, item);
+                    persistQueue();
+                    if (queueRefresh != null) queueRefresh.run();
+                }
+            }));
+            entries.add(new MenuEntry(I18n.t("move_down"),
+                    queueIndex < userQueue.size() - 1, () -> {
+                if (queueIndex < userQueue.size() - 1) {
+                    Store.Song item = userQueue.remove(queueIndex);
+                    userQueue.add(queueIndex + 1, item);
+                    persistQueue();
+                    if (queueRefresh != null) queueRefresh.run();
+                }
+            }));
+            entries.add(new MenuEntry(I18n.t("remove_from_queue"), () -> {
+                if (queueIndex < userQueue.size()) userQueue.remove(queueIndex);
+                persistQueue();
+                if (queueRefresh != null) queueRefresh.run();
+            }));
+        }
+        if (playlist != null && plIndex >= 0) {
+            entries.add(new MenuEntry(I18n.t("move_up"), plIndex > 0, () -> {
+                if (store.moveInPlaylist(playlist, plIndex, -1) && plRefresh != null)
+                    plRefresh.run();
+            }));
+            entries.add(new MenuEntry(I18n.t("move_down"),
+                    plIndex < playlist.tracks.size() - 1, () -> {
+                if (store.moveInPlaylist(playlist, plIndex, 1) && plRefresh != null)
+                    plRefresh.run();
+            }));
+            entries.add(new MenuEntry(I18n.t("remove_from_playlist"), () -> {
+                store.removeFromPlaylist(playlist, song.videoId);
+                if (plRefresh != null) plRefresh.run();
+            }));
+        }
+        showMenuDialog(song.title, entries);
+    }
+
+    /** Tambah ke playlist ala web: Putar berikutnya/Tambah ke antrean,
+     *  buat playlist inline, Lagu Disukai toggle, tiap playlist
+     *  cover+jumlah+tanda sudah ditambah (klik lagi = keluarkan),
+     *  filter cari bila playlist > 6. */
     private void showAddToPlaylist(final Store.Song song) {
-        List<String> names = new ArrayList<String>();
-        names.add("+ " + I18n.t("new_playlist"));
-        for (Store.Playlist p : store.playlists) names.add(p.name);
-        dialogBuilder().setTitle(I18n.t("add_to_playlist"))
-                .setItems(names.toArray(new String[0]), (d, which) -> {
-                    if (which == 0) {
-                        showNewPlaylist(song);
-                        return;
-                    }
-                    Store.Playlist p = store.playlists.get(which - 1);
-                    for (Store.Song s : p.tracks) {
-                        if (s.videoId.equals(song.videoId)) {
-                            toast("Sudah ada di playlist");
-                            return;
-                        }
-                    }
-                    p.tracks.add(song);
-                    store.save();
-                    store.pushPlaylistTracks(p);
-                    toast(I18n.t("saved_toast"));
-                }).show();
+        LinearLayout wrap = Ui.col(this);
+        wrap.setPadding(Ui.dp(this, 20), Ui.dp(this, 12), Ui.dp(this, 20), Ui.dp(this, 12));
+        final AlertDialog[] holder = new AlertDialog[1];
+
+        LinearLayout queueRow = Ui.row(this);
+        TextView playNextBtn = Ui.pill(this, I18n.t("play_next"), false, v -> {
+            playNext(song);
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        queueRow.addView(playNextBtn, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT));
+        ((LinearLayout.LayoutParams) playNextBtn.getLayoutParams()).weight = 1;
+        TextView addQueueBtn = Ui.pill(this, I18n.t("add_to_queue"), false, v -> {
+            addToQueue(song);
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        LinearLayout.LayoutParams aq = Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT);
+        aq.weight = 1;
+        aq.leftMargin = Ui.dp(this, 10);
+        queueRow.addView(addQueueBtn, aq);
+        wrap.addView(queueRow);
+
+        final EditText nameInput = input(I18n.t("new_playlist_name"), false);
+        wrap.addView(nameInput, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 14), 0, Ui.dp(this, 10)));
+        TextView createBtn = Ui.pill(this, I18n.t("create_and_add"), true, v -> {
+            String name = nameInput.getText().toString().trim();
+            if (name.isEmpty()) return;
+            Store.Playlist p = store.createPlaylist(name, null);
+            store.addToPlaylist(p, song);
+            toast(fmt("added_to_fmt", name));
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        wrap.addView(createBtn, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        wrap.addView(Ui.text(this, I18n.t("your_playlists"), 13, Ui.MUTED, true),
+                Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 16), 0, Ui.dp(this, 8)));
+
+        final LinearLayout listBox = Ui.col(this);
+        final String[] filterQuery = {""};
+        if (store.playlists.size() > 6) {
+            final EditText filter = input(I18n.t("find_playlist"), false);
+            filter.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void afterTextChanged(Editable s) {
+                    filterQuery[0] = s.toString().trim().toLowerCase(Locale.US);
+                    renderAddToPlaylistList(listBox, song, filterQuery[0], holder);
+                }
+            });
+            wrap.addView(filter, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, Ui.dp(this, 8)));
+        }
+        wrap.addView(listBox);
+        renderAddToPlaylistList(listBox, song, "", holder);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(wrap);
+        holder[0] = dialogBuilder()
+                .setTitle(I18n.t("add_to_playlist"))
+                .setView(scroll)
+                .setNegativeButton(I18n.t("cancel"), null)
+                .create();
+        holder[0].show();
+    }
+
+    private void renderAddToPlaylistList(final LinearLayout listBox, final Store.Song song,
+                                         final String filterQuery,
+                                         final AlertDialog[] holder) {
+        listBox.removeAllViews();
+        // Baris Lagu Disukai (toggle favorit, lalu tutup ala web).
+        boolean liked = store.isFavorite(song.videoId);
+        LinearLayout likedRow = Ui.row(this);
+        likedRow.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
+        likedRow.setMinimumHeight(Ui.dp(this, 60));
+        FrameLayout heartBox = new FrameLayout(this);
+        heartBox.setBackground(Ui.gradient(0xFF5038A0, 0xFF8B5CF6, 6, this));
+        heartBox.setLayoutParams(Ui.lp(Ui.dp(this, 48), Ui.dp(this, 48)));
+        Ui.Icon heart = Ui.icon(this, "heart_fill", 24, Color.WHITE);
+        heartBox.addView(heart, new FrameLayout.LayoutParams(
+                Ui.dp(this, 24), Ui.dp(this, 24), Gravity.CENTER));
+        likedRow.addView(heartBox);
+        LinearLayout likedTexts = Ui.col(this);
+        likedTexts.addView(Ui.text(this, I18n.t("liked_songs"), 15, Ui.TEXT, true));
+        likedTexts.addView(Ui.text(this,
+                store.favorites.size() + I18n.t("songs_count_suffix"), 13, Ui.MUTED, false));
+        LinearLayout.LayoutParams ltp = Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ltp.weight = 1;
+        ltp.leftMargin = Ui.dp(this, 12);
+        likedRow.addView(likedTexts, ltp);
+        if (liked) likedRow.addView(Ui.icon(this, "heart_fill", 22, Ui.ACCENT));
+        likedRow.setOnClickListener(v -> {
+            boolean now = store.toggleFavorite(song);
+            toastFav(now);
+            refreshPlayerUi();
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        listBox.addView(likedRow);
+
+        if (store.playlists.isEmpty()) {
+            listBox.addView(Ui.text(this, I18n.t("no_playlists_yet"), 14, Ui.MUTED, false),
+                    Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            Ui.dp(this, 6), Ui.dp(this, 12), 0, Ui.dp(this, 6)));
+            return;
+        }
+        for (final Store.Playlist p : store.playlists) {
+            if (!filterQuery.isEmpty()
+                    && !p.name.toLowerCase(Locale.US).contains(filterQuery)) continue;
+            final boolean has = store.playlistHas(p, song.videoId);
+            LinearLayout row = Ui.row(this);
+            row.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
+            row.setMinimumHeight(Ui.dp(this, 60));
+            String thumb = p.tracks.isEmpty() ? "" : p.tracks.get(0).thumbnail;
+            Ui.Cover cover = Ui.cover(this, thumb, 48, false);
+            cover.setRadiusDp(6);
+            row.addView(cover, Ui.lp(Ui.dp(this, 48), Ui.dp(this, 48)));
+            LinearLayout texts = Ui.col(this);
+            texts.addView(Ui.ellipsize(Ui.text(this, p.name, 15, Ui.TEXT, true), 1));
+            String count = (has ? I18n.t("added_label") + " · " : "")
+                    + p.tracks.size() + I18n.t("songs_count_suffix");
+            texts.addView(Ui.text(this, count, 13, has ? Ui.ACCENT : Ui.MUTED, false));
+            LinearLayout.LayoutParams tp = Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tp.weight = 1;
+            tp.leftMargin = Ui.dp(this, 12);
+            row.addView(texts, tp);
+            if (has) row.addView(Ui.icon(this, "check", 22, Ui.ACCENT));
+            row.setOnClickListener(v -> {
+                if (store.playlistHas(p, song.videoId)) {
+                    store.removeFromPlaylist(p, song.videoId);
+                    toast(fmt("removed_from_fmt", p.name));
+                } else {
+                    store.addToPlaylist(p, song);
+                    toast(fmt("added_to_fmt", p.name));
+                }
+                renderAddToPlaylistList(listBox, song, filterQuery, holder);
+            });
+            listBox.addView(row);
+        }
     }
 
     private void showImportDialog() {
-        final EditText input = input(I18n.t("import_hint"), false);
+        final EditText input = input(
+                "https://open.spotify.com/playlist/…", false);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         LinearLayout wrap = Ui.col(this);
         wrap.setPadding(Ui.dp(this, 20), Ui.dp(this, 12), Ui.dp(this, 20), 0);
+        wrap.addView(fieldLabel("Link"));
         wrap.addView(input);
-        dialogBuilder()
+        TextView hint = Ui.text(this, I18n.t("import_hint"), 13, Ui.MUTED, false);
+        wrap.addView(hint, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 10), 0, 0));
+        final AlertDialog[] holder = new AlertDialog[1];
+        LinearLayout actions = Ui.row(this);
+        actions.setGravity(Gravity.END);
+        TextView cancel = Ui.pill(this, I18n.t("cancel"), false, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        actions.addView(cancel);
+        final TextView go = Ui.pill(this, I18n.t("import_action"), true, null);
+        go.setTextSize(13);
+        LinearLayout.LayoutParams gp = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        gp.leftMargin = Ui.dp(this, 10);
+        actions.addView(go, gp);
+        wrap.addView(actions, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 16), 0, Ui.dp(this, 4)));
+        go.setOnClickListener(v -> {
+            String url = input.getText().toString().trim();
+            if (url.isEmpty()) return;
+            go.setEnabled(false);
+            go.setText(I18n.t("importing_label"));
+            importFromLink(url, hint, go, holder);
+        });
+        holder[0] = dialogBuilder()
                 .setTitle(I18n.t("import_link"))
                 .setView(wrap)
-                .setPositiveButton(I18n.t("import_action"), (d, w) -> {
-                    String url = input.getText().toString().trim();
-                    if (!url.isEmpty()) importFromLink(url);
-                })
-                .setNegativeButton(I18n.t("cancel"), null)
-                .show();
+                .create();
+        holder[0].show();
     }
 
-    private void importFromLink(final String url) {
-        toast(I18n.t("importing"));
+    private void importFailed(String msg, TextView goBtn) {
+        toast(fmt("import_failed_fmt", msg == null || msg.isEmpty()
+                ? I18n.t("link_not_recognized") : msg));
+        if (goBtn != null) {
+            goBtn.setEnabled(true);
+            goBtn.setText(I18n.t("import_action"));
+        }
+    }
+
+    /** Impor link ala web: playlist/album -> playlist lokal, lagu ->
+     *  langsung diputar (metadata dari next), artis -> halaman artis,
+     *  Spotify -> dicocokkan per lagu ke katalog dengan progres. */
+    private void importFromLink(final String url, final TextView hint,
+                                final TextView goBtn, final AlertDialog[] holder) {
         JSONObject payload = new JSONObject();
         try { payload.put("url", url); } catch (Exception ignored) {}
         Core.callAsync("resolve", payload, new Core.Callback() {
             @Override public void onOk(JSONObject data) {
                 String kind = data.optString("kind");
-                if ("spotify".equals(kind) || data.has("type") && data.has("id")
-                        && !data.has("browseId")) {
-                    importSpotify(data.optString("type"), data.optString("id"));
-                } else if (!data.optString("browseId").isEmpty()) {
-                    importBrowse(data.optString("browseId"), data.optString("params"));
-                } else if (!data.optString("playlistId").isEmpty()) {
-                    importBrowse("VL" + data.optString("playlistId"), "");
-                } else if (!data.optString("videoId").isEmpty()) {
-                    List<Store.Song> one = new ArrayList<Store.Song>();
-                    one.add(Store.Song.fromRow(data));
-                    saveImported("Impor", one);
+                if ("spotify".equals(kind)) {
+                    String type = data.optString("type");
+                    if (!"playlist".equals(type) && !"album".equals(type)) {
+                        importFailed(I18n.t("link_not_recognized"), goBtn);
+                        return;
+                    }
+                    importSpotify(type, data.optString("id"), hint, goBtn, holder);
+                } else if ("song".equals(kind)) {
+                    if (holder[0] != null) holder[0].dismiss();
+                    playImportedSong(data.optString("videoId"));
+                } else if ("artist".equals(kind)) {
+                    if (holder[0] != null) holder[0].dismiss();
+                    String id = data.optString("id");
+                    if (id.isEmpty()) id = data.optString("browseId");
+                    JSONObject seed = new JSONObject();
+                    try { seed.put("type", "artist"); } catch (Exception ignored) {}
+                    openCatalogDetail(id, "", seed);
+                } else if ("playlist".equals(kind) || "album".equals(kind)) {
+                    String id = data.optString("id");
+                    if (id.isEmpty()) id = data.optString("browseId");
+                    importBrowse(id, hint, goBtn, holder);
                 } else {
-                    toast(I18n.t("error"));
+                    importFailed(I18n.t("link_not_recognized"), goBtn);
                 }
             }
-            @Override public void onError(String err) { toast(err); }
+            @Override public void onError(String err) {
+                importFailed(I18n.t("link_not_recognized"), goBtn);
+            }
         });
     }
 
-    private void importSpotify(String type, String id) {
+    /** Link lagu: ambil metadata (judul/artis/cover) dari next, lalu putar. */
+    private void playImportedSong(final String videoId) {
+        if (videoId == null || videoId.isEmpty()) {
+            toast(fmt("import_failed_fmt", I18n.t("link_not_recognized")));
+            return;
+        }
+        toast(I18n.t("resolving_link"));
+        JSONObject payload = new JSONObject();
+        try { payload.put("videoId", videoId); } catch (Exception ignored) {}
+        Core.callAsync("next", payload, new Core.Callback() {
+            @Override public void onOk(JSONObject data) {
+                lyricsBrowseId = data.optString("lyricsBrowseId");
+                relatedBrowseId = data.optString("relatedBrowseId");
+                List<Store.Song> radio = songsFromQueue(data.optJSONArray("queue"));
+                Store.Song song = null;
+                for (Store.Song q : radio) {
+                    if (videoId.equals(q.videoId)) { song = q; break; }
+                }
+                if (song == null && !radio.isEmpty()) song = radio.get(0);
+                if (song == null) {
+                    song = new Store.Song(videoId, I18n.t("loading_song"), "", "", "", "");
+                }
+                // Antrean = lagu ini + radio sesudahnya (tanpa duplikat lagu).
+                List<Store.Song> list = new ArrayList<Store.Song>();
+                list.add(song);
+                for (Store.Song q : radio) {
+                    if (!q.videoId.equals(song.videoId)) list.add(q);
+                }
+                playFromList(list, 0, "", true);
+            }
+            @Override public void onError(String err) {
+                Store.Song song = new Store.Song(
+                        videoId, I18n.t("loading_song"), "", "", "", "");
+                playSingle(song, true);
+            }
+        });
+    }
+
+    private void importSpotify(String type, String id, final TextView hint,
+                               final TextView goBtn, final AlertDialog[] holder) {
         JSONObject payload = new JSONObject();
         try { payload.put("type", type); payload.put("id", id); } catch (Exception ignored) {}
         Core.callAsync("importSpotify", payload, new Core.Callback() {
             @Override public void onOk(JSONObject data) {
-                List<Store.Song> tracks = songsFromQueue(data.optJSONArray("tracks"));
+                JSONArray tracks = data.optJSONArray("tracks");
                 String title = data.optString("title");
-                saveImported(title.isEmpty() ? "Spotify" : title, tracks);
+                if (title.isEmpty()) title = I18n.t("imported_playlist_name");
+                if (tracks == null || tracks.length() == 0) {
+                    importFailed(I18n.t("spotify_not_found"), goBtn);
+                    return;
+                }
+                List<JSONObject> list = new ArrayList<JSONObject>();
+                for (int i = 0; i < Math.min(tracks.length(), 100); i++) {
+                    JSONObject t = tracks.optJSONObject(i);
+                    if (t != null) list.add(t);
+                }
+                matchSpotifyTracks(title, list, 0, new ArrayList<Store.Song>(),
+                        hint, goBtn, holder);
             }
-            @Override public void onError(String err) { toast(err); }
+            @Override public void onError(String err) {
+                String low = err == null ? "" : err.toLowerCase(Locale.US);
+                importFailed(low.contains("404") || low.contains("tidak ditemukan")
+                        || low.contains("privat")
+                        ? I18n.t("spotify_not_found") : err, goBtn);
+            }
         });
     }
 
-    private void importBrowse(String browseId, String params) {
+    /** Cocokkan lagu Spotify satu per satu via pencarian katalog (filter lagu). */
+    private void matchSpotifyTracks(final String title, final List<JSONObject> tracks,
+                                    final int index, final List<Store.Song> matched,
+                                    final TextView hint, final TextView goBtn,
+                                    final AlertDialog[] holder) {
+        if (index >= tracks.size()) {
+            if (matched.isEmpty()) {
+                importFailed(I18n.t("no_songs_matched"), goBtn);
+                return;
+            }
+            if (holder[0] != null) holder[0].dismiss();
+            int missing = tracks.size() - matched.size();
+            saveImported(title, matched, missing, tracks.size());
+            return;
+        }
+        String progress = fmt("matching_fmt", index + 1, tracks.size());
+        if (hint != null) hint.setText(progress);
+        if (goBtn != null) goBtn.setText(progress);
+        JSONObject track = tracks.get(index);
+        String query = (track.optString("title") + " " + track.optString("artist")).trim();
         JSONObject payload = new JSONObject();
         try {
-            payload.put("id", browseId);
-            if (params != null && !params.isEmpty()) payload.put("params", params);
+            payload.put("q", query);
+            payload.put("filter", "songs");
         } catch (Exception ignored) {}
+        Core.callAsync("search", payload, new Core.Callback() {
+            @Override public void onOk(JSONObject data) {
+                Store.Song hit = firstSongHit(data);
+                if (hit != null) {
+                    boolean dup = false;
+                    for (Store.Song s : matched) {
+                        if (s.videoId.equals(hit.videoId)) { dup = true; break; }
+                    }
+                    if (!dup) matched.add(hit);
+                }
+                matchSpotifyTracks(title, tracks, index + 1, matched, hint, goBtn, holder);
+            }
+            @Override public void onError(String err) {
+                matchSpotifyTracks(title, tracks, index + 1, matched, hint, goBtn, holder);
+            }
+        });
+    }
+
+    private Store.Song firstSongHit(JSONObject data) {
+        JSONArray sections = data == null ? null : data.optJSONArray("sections");
+        if (sections == null) return null;
+        for (int i = 0; i < sections.length(); i++) {
+            JSONObject sec = sections.optJSONObject(i);
+            JSONArray items = sec == null ? null : sec.optJSONArray("items");
+            if (items == null) continue;
+            for (int j = 0; j < items.length(); j++) {
+                JSONObject item = items.optJSONObject(j);
+                if (item == null || item.optString("videoId").isEmpty()) continue;
+                String type = item.optString("type");
+                if ("song".equals(type) || type.isEmpty()) return songOf(item);
+            }
+        }
+        return null;
+    }
+
+    private void importBrowse(String browseId, final TextView hint,
+                              final TextView goBtn, final AlertDialog[] holder) {
+        JSONObject payload = new JSONObject();
+        try { payload.put("id", browseId); } catch (Exception ignored) {}
         Core.callAsync("browse", payload, new Core.Callback() {
             @Override public void onOk(JSONObject data) {
                 List<Store.Song> tracks = songsFromQueue(data.optJSONArray("tracks"));
+                if (tracks.isEmpty()) {
+                    toast(I18n.t("no_tracks_private"));
+                    if (goBtn != null) {
+                        goBtn.setEnabled(true);
+                        goBtn.setText(I18n.t("import_action"));
+                    }
+                    return;
+                }
                 JSONObject header = data.optJSONObject("header");
                 String title = header == null ? "" : header.optString("title");
-                saveImported(title.isEmpty() ? "Playlist" : title, tracks);
+                if (title.isEmpty()) title = I18n.t("imported_playlist_name");
+                if (holder[0] != null) holder[0].dismiss();
+                saveImported(title, tracks, 0, tracks.size());
             }
-            @Override public void onError(String err) { toast(err); }
+            @Override public void onError(String err) { importFailed(err, goBtn); }
         });
     }
 
-    private void saveImported(String title, List<Store.Song> tracks) {
-        if (tracks.isEmpty()) { toast(I18n.t("empty_here")); return; }
+    private void saveImported(String title, List<Store.Song> tracks,
+                              int missing, int total) {
+        if (tracks.isEmpty()) { toast(I18n.t("no_tracks_private")); return; }
         Store.Playlist p = store.createPlaylist(title, null);
-        p.tracks.addAll(tracks);
+        for (Store.Song s : tracks) {
+            if (!store.playlistHas(p, s.videoId)) p.tracks.add(s);
+        }
         store.save();
         store.pushPlaylistTracks(p);
-        toast(I18n.t("saved_toast") + ": " + title + " (" + tracks.size() + ")");
+        if (missing > 0) toast(fmt("imported_missing_fmt", title, p.tracks.size(), missing));
+        else toast(fmt("imported_fmt", title, p.tracks.size()));
         libraryTab = "playlists";
-        if ("library".equals(tab)) showTab("library");
+        showTab("library");
     }
 
-    // ================= Cadangkan / Pulihkan =================
+    // ================= Cadangkan / Pulihkan (format web) =================
     private void startBackup() {
         try {
             Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("application/json");
-            intent.putExtra(Intent.EXTRA_TITLE, "azusa-backup.json");
+            String date = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+            intent.putExtra(Intent.EXTRA_TITLE, "azusa-music-backup-" + date + ".json");
             startActivityForResult(intent, REQ_BACKUP);
         } catch (Exception e) {
             toast(I18n.t("error"));
@@ -2146,59 +2812,220 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Format persis web: app/version/exportedAt + favorit, playlist,
+     *  riwayat, tersimpan, statistik (map videoId), pengaturan. */
     private String backupJson() {
         JSONObject o = new JSONObject();
         try {
+            o.put("app", "azusa-music");
+            o.put("version", 2);
+            java.text.SimpleDateFormat iso = new java.text.SimpleDateFormat(
+                    "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+            iso.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+            o.put("exportedAt", iso.format(new Date()));
             JSONArray fav = new JSONArray();
             for (Store.Song s : store.favorites) fav.put(s.toJson());
             o.put("favorites", fav);
             JSONArray pls = new JSONArray();
             for (Store.Playlist p : store.playlists) pls.put(p.toJson());
             o.put("playlists", pls);
-            JSONArray sav = new JSONArray();
-            for (Store.SavedItem it : store.saved) sav.put(it.toJson());
-            o.put("saved", sav);
             JSONArray hist = new JSONArray();
             for (Store.Song s : store.history) hist.put(s.toJson());
             o.put("history", hist);
+            JSONArray sav = new JSONArray();
+            for (Store.SavedItem it : store.saved) sav.put(it.toJson());
+            o.put("saved", sav);
+            JSONObject stats = new JSONObject();
+            for (Map.Entry<String, Integer> e : store.playCounts.entrySet()) {
+                Store.Song s = store.statSongs.get(e.getKey());
+                JSONObject row = new JSONObject();
+                row.put("title", s == null ? "" : s.title);
+                row.put("artist", s == null ? "" : s.artist);
+                row.put("thumbnail", s == null ? "" : s.thumbnail);
+                row.put("plays", e.getValue().intValue());
+                Long secs = store.statSecs.get(e.getKey());
+                long secsVal = secs == null ? 0 : secs;
+                if (secsVal <= 0 && s != null) {
+                    // Data lama tanpa detik dengar: estimasi dari durasi lagu.
+                    secsVal = parseDurationMs(s.duration) / 1000L * e.getValue();
+                }
+                row.put("secs", secsVal);
+                Long last = store.statLast.get(e.getKey());
+                row.put("last", last == null ? 0 : last.longValue());
+                stats.put(e.getKey(), row);
+            }
+            o.put("stats", stats);
+            JSONObject settings = new JSONObject();
+            settings.put("theme", store.theme);
+            settings.put("lang", store.lang);
+            settings.put("accent", store.accent);
+            settings.put("vol", Math.round(store.volume * 100));
+            settings.put("sb_on", store.sbOn);
+            settings.put("yt_hq", store.ytHq);
+            o.put("settings", settings);
         } catch (Exception ignored) {}
-        return o.toString();
+        try { return o.toString(2); } catch (Exception e) { return o.toString(); }
+    }
+
+    private List<Store.Song> songsFromBackupArray(JSONArray arr) {
+        List<Store.Song> out = new ArrayList<Store.Song>();
+        if (arr == null) return out;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject so = arr.optJSONObject(i);
+            if (so == null) continue;
+            Store.Song s = Store.Song.fromJson(so);
+            if (!s.videoId.isEmpty()) out.add(s);
+        }
+        return out;
     }
 
     private void restoreFromJson(String json) {
         try {
             JSONObject o = new JSONObject(json);
-            List<Store.Song> fav = new ArrayList<Store.Song>();
-            JSONArray favArr = o.optJSONArray("favorites");
-            if (favArr != null) for (int i = 0; i < favArr.length(); i++) {
-                JSONObject so = favArr.optJSONObject(i);
-                if (so != null) fav.add(Store.Song.fromJson(so));
+            String app = o.optString("app");
+            boolean knownApp = "azusa-music".equals(app) || "rich-music".equals(app)
+                    || "smw".equals(app);
+            boolean hasLib = o.optJSONArray("favorites") != null
+                    || o.optJSONArray("playlists") != null
+                    || o.optJSONArray("saved") != null
+                    || o.optJSONArray("history") != null;
+            // Format lama aplikasi (tanpa penanda app) tetap diterima.
+            if (!knownApp && !app.isEmpty()) {
+                toast(fmt("restore_failed_fmt", I18n.t("not_backup")));
+                return;
             }
-            store.favorites = fav;
-            List<Store.Playlist> pls = new ArrayList<Store.Playlist>();
-            JSONArray plsArr = o.optJSONArray("playlists");
-            if (plsArr != null) for (int i = 0; i < plsArr.length(); i++) {
-                JSONObject po = plsArr.optJSONObject(i);
-                if (po == null) continue;
-                Store.Playlist p = Store.Playlist.fromJson(po);
-                if (!p.id.startsWith("local-")) p.id = "local-" + System.currentTimeMillis() + "-" + i;
-                pls.add(p);
+            if (!hasLib) {
+                toast(fmt("restore_failed_fmt", knownApp
+                        ? I18n.t("backup_empty") : I18n.t("not_backup")));
+                return;
             }
-            store.playlists = pls;
-            List<Store.SavedItem> sav = new ArrayList<Store.SavedItem>();
-            JSONArray savArr = o.optJSONArray("saved");
-            if (savArr != null) for (int i = 0; i < savArr.length(); i++) {
-                JSONObject so = savArr.optJSONObject(i);
-                if (so != null) sav.add(Store.SavedItem.fromJson(so));
+            if (o.optJSONArray("favorites") != null)
+                store.favorites = songsFromBackupArray(o.optJSONArray("favorites"));
+            if (o.optJSONArray("playlists") != null) {
+                List<Store.Playlist> pls = new ArrayList<Store.Playlist>();
+                JSONArray plsArr = o.optJSONArray("playlists");
+                for (int i = 0; i < plsArr.length(); i++) {
+                    JSONObject po = plsArr.optJSONObject(i);
+                    if (po == null) continue;
+                    Store.Playlist p = Store.Playlist.fromJson(po);
+                    // Playlist web lokal (local_...) / uuid akun lain: jadikan lokal
+                    // agar terunggah sebagai playlist akun ini.
+                    if (!p.id.startsWith("local-"))
+                        p.id = "local-" + System.currentTimeMillis() + "-" + i;
+                    pls.add(p);
+                }
+                store.playlists = pls;
             }
-            store.saved = sav;
+            if (o.optJSONArray("history") != null)
+                store.history = songsFromBackupArray(o.optJSONArray("history"));
+            if (o.optJSONArray("saved") != null) {
+                List<Store.SavedItem> sav = new ArrayList<Store.SavedItem>();
+                JSONArray savArr = o.optJSONArray("saved");
+                for (int i = 0; i < savArr.length(); i++) {
+                    JSONObject so = savArr.optJSONObject(i);
+                    if (so == null) continue;
+                    Store.SavedItem it = Store.SavedItem.fromJson(so);
+                    if (!it.browseId.isEmpty()) sav.add(it);
+                }
+                store.saved = sav;
+            }
+            JSONObject stats = o.optJSONObject("stats");
+            if (stats != null) restoreStats(stats);
+            JSONObject settings = o.optJSONObject("settings");
+            if (settings != null) restoreSettings(settings);
             store.save();
             store.pushAllLibrary();
-            toast(I18n.t("saved_toast"));
-            if ("library".equals(tab)) showTab("library");
+            toast(I18n.t("library_restored"));
+            Ui.apply(store.theme, store.accent);
+            I18n.lang = store.lang;
+            applyPlayerSettings();
+            if (inApp) { buildShell(); showTab(tab); }
         } catch (Exception e) {
-            toast(I18n.t("error"));
+            toast(fmt("restore_failed_fmt", I18n.t("backup_empty")));
         }
+    }
+
+    /** Statistik web: map videoId -> {title,artist,thumbnail,plays,secs,last}.
+     *  Format internal lama aplikasi juga diterima. */
+    private void restoreStats(JSONObject stats) {
+        store.playCounts.clear();
+        store.statSongs.clear();
+        store.statSecs.clear();
+        store.statLast.clear();
+        store.totalPlays = 0;
+        store.totalMinutes = 0;
+        if (stats.has("counts") || stats.has("songs")) {
+            JSONObject counts = stats.optJSONObject("counts");
+            JSONObject songs = stats.optJSONObject("songs");
+            JSONObject secs = stats.optJSONObject("secs");
+            JSONObject last = stats.optJSONObject("last");
+            store.totalPlays = stats.optLong("totalPlays");
+            store.totalMinutes = stats.optDouble("totalMinutes");
+            if (counts != null) {
+                java.util.Iterator<String> it = counts.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    store.playCounts.put(k, counts.optInt(k));
+                }
+            }
+            if (songs != null) {
+                java.util.Iterator<String> it = songs.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    JSONObject so = songs.optJSONObject(k);
+                    if (so != null) store.statSongs.put(k, Store.Song.fromJson(so));
+                }
+            }
+            if (secs != null) {
+                java.util.Iterator<String> it = secs.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    store.statSecs.put(k, secs.optLong(k));
+                }
+            }
+            if (last != null) {
+                java.util.Iterator<String> it = last.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    store.statLast.put(k, last.optLong(k));
+                }
+            }
+            return;
+        }
+        java.util.Iterator<String> it = stats.keys();
+        while (it.hasNext()) {
+            String videoId = it.next();
+            JSONObject row = stats.optJSONObject(videoId);
+            if (row == null) continue;
+            int plays = row.optInt("plays");
+            long secs = row.optLong("secs");
+            store.playCounts.put(videoId, plays);
+            store.statSongs.put(videoId, new Store.Song(videoId,
+                    row.optString("title"), row.optString("artist"), "",
+                    row.optString("thumbnail"), ""));
+            store.statSecs.put(videoId, secs);
+            store.statLast.put(videoId, row.optLong("last"));
+            store.totalPlays += plays;
+            store.totalMinutes += secs / 60.0;
+        }
+    }
+
+    private void restoreSettings(JSONObject settings) {
+        String theme = settings.optString("theme");
+        if ("light".equals(theme) || "dark".equals(theme)) store.theme = theme;
+        String lang = settings.optString("lang");
+        if ("id".equals(lang) || "en".equals(lang)) store.lang = lang;
+        String accent = settings.optString("accent");
+        for (String name : Ui.ACCENT_NAMES) {
+            if (name.equals(accent)) store.accent = accent;
+        }
+        if (settings.has("vol")) {
+            double vol = settings.optDouble("vol", 100);
+            // Web: 0-100. Toleran format 0-1 lama.
+            store.volume = (float) Math.max(0, Math.min(1, vol > 1 ? vol / 100.0 : vol));
+        }
+        if (settings.has("sb_on")) store.sbOn = settings.optBoolean("sb_on", store.sbOn);
+        if (settings.has("yt_hq")) store.ytHq = settings.optBoolean("yt_hq", store.ytHq);
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
@@ -2209,11 +3036,10 @@ public class MainActivity extends Activity {
             new Thread(() -> {
                 try {
                     OutputStream out = getContentResolver().openOutputStream(uri);
-                    if (out != null) {
-                        out.write(backupJson().getBytes("UTF-8"));
-                        out.close();
-                    }
-                    handler.post(() -> toast(I18n.t("saved_toast")));
+                    if (out == null) throw new Exception("no stream");
+                    out.write(backupJson().getBytes("UTF-8"));
+                    out.close();
+                    handler.post(() -> toast(I18n.t("backup_downloaded")));
                 } catch (Exception e) {
                     handler.post(() -> toast(I18n.t("error")));
                 }
@@ -2222,6 +3048,7 @@ public class MainActivity extends Activity {
             new Thread(() -> {
                 try {
                     InputStream in = getContentResolver().openInputStream(uri);
+                    if (in == null) throw new Exception("no stream");
                     BufferedReader reader = new BufferedReader(new InputStreamReader(in, "UTF-8"));
                     StringBuilder sb = new StringBuilder();
                     String line;
@@ -2230,7 +3057,8 @@ public class MainActivity extends Activity {
                     final String json = sb.toString();
                     handler.post(() -> restoreFromJson(json));
                 } catch (Exception e) {
-                    handler.post(() -> toast(I18n.t("error")));
+                    handler.post(() -> toast(fmt("restore_failed_fmt",
+                            I18n.t("restore_unreadable"))));
                 }
             }).start();
         }
@@ -2265,11 +3093,11 @@ public class MainActivity extends Activity {
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
             TextView seg = Ui.text(this, labels[i], 13,
-                    i == selected ? Color.BLACK : Ui.TEXT, true);
+                    i == selected ? Ui.chipOnFg() : Ui.TEXT, true);
             seg.setGravity(Gravity.CENTER);
             seg.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8));
             seg.setMinHeight(Ui.dp(this, 40));
-            if (i == selected) seg.setBackground(Ui.round(Ui.ACCENT, 999, this));
+            if (i == selected) seg.setBackground(Ui.round(Ui.chipOnBg(), 999, this));
             seg.setOnClickListener(v -> onPick.accept(idx));
             row.addView(seg);
         }
@@ -2311,7 +3139,7 @@ public class MainActivity extends Activity {
         who.addView(whoTexts, wp);
         account.addView(who, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, Ui.dp(this, 16)));
-        final EditText nameInput = input(I18n.t("change_name"), false);
+        final EditText nameInput = input(I18n.t("display_name"), false);
         nameInput.setText(name);
         account.addView(nameInput, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, Ui.dp(this, 10)));
@@ -2331,7 +3159,7 @@ public class MainActivity extends Activity {
                     }
                     store.save();
                     store.pushProfile();
-                    toast(I18n.t("saved_toast"));
+                    toast(I18n.t("name_saved"));
                     showTab("settings");
                 }
                 @Override public void onError(String err) { toast(err); }
@@ -2349,7 +3177,7 @@ public class MainActivity extends Activity {
         deleteBtn.setOnClickListener(v -> {
             if (!deleteArmed[0]) {
                 deleteArmed[0] = true;
-                deleteBtn.setText(I18n.t("confirm_again"));
+                deleteBtn.setText(I18n.t("confirm_delete"));
                 handler.postDelayed(() -> {
                     deleteArmed[0] = false;
                     deleteBtn.setText(I18n.t("delete_account"));
@@ -2357,7 +3185,7 @@ public class MainActivity extends Activity {
                 return;
             }
             deleteBtn.setText(I18n.t("loading"));
-            store.deleteAllUserData(() -> logout());
+            store.deleteAllUserData(() -> { toast(I18n.t("account_deleted")); logout(); });
         });
         account.addView(deleteBtn, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 6), 0, 0));
@@ -2410,16 +3238,26 @@ public class MainActivity extends Activity {
 
         // Data
         LinearLayout data = (LinearLayout) settingsCard(I18n.t("data"));
+        data.addView(Ui.text(this, I18n.t("backup_library"), 15, Ui.TEXT, false));
+        data.addView(Ui.text(this, I18n.t("backup_desc"), 13, Ui.MUTED, false),
+                Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 4), 0, Ui.dp(this, 12)));
         LinearLayout dataActions = Ui.row(this);
-        TextView backupBtn = Ui.pill(this, I18n.t("backup"), false, v -> startBackup());
+        TextView backupBtn = Ui.pill(this, I18n.t("backup_library"), false, v -> startBackup());
         dataActions.addView(backupBtn, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT));
         ((LinearLayout.LayoutParams) backupBtn.getLayoutParams()).weight = 1;
-        TextView restoreBtn = Ui.pill(this, I18n.t("restore"), false, v -> startRestore());
+        TextView restoreBtn = Ui.pill(this, I18n.t("restore_library"), false, v -> startRestore());
         LinearLayout.LayoutParams rp = Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT);
         rp.weight = 1;
         rp.leftMargin = Ui.dp(this, 10);
         dataActions.addView(restoreBtn, rp);
         data.addView(dataActions);
+        data.addView(Ui.text(this, I18n.t("clear_history"), 15, Ui.TEXT, false),
+                Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 16), 0, 0));
+        data.addView(Ui.text(this, I18n.t("clear_history_desc"), 13, Ui.MUTED, false),
+                Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 4), 0, Ui.dp(this, 4)));
         final boolean[] clearArmed = {false};
         final TextView clearBtn = Ui.text(this, I18n.t("clear_history"), 14, 0xFFF87171, true);
         clearBtn.setGravity(Gravity.CENTER);
@@ -2435,7 +3273,7 @@ public class MainActivity extends Activity {
                 return;
             }
             store.clearHistory();
-            toast(I18n.t("removed_toast"));
+            toast(I18n.t("history_cleared"));
             showTab("settings");
         });
         data.addView(clearBtn, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -2461,13 +3299,7 @@ public class MainActivity extends Activity {
         TextView guideTitle = Ui.text(this, I18n.t("battery_guide"), 15, Ui.TEXT, true);
         playback.addView(guideTitle, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 14), 0, Ui.dp(this, 6)));
-        TextView guide = Ui.text(this,
-                "Agar lagu lanjut saat layar mati di Infinix/XOS:\n"
-                        + "1. Phone Master → Auto-start: izinkan Azusa Music.\n"
-                        + "2. Pengaturan → Baterai → Battery Lab / Power Marathon: jangan batasi Azusa.\n"
-                        + "3. Matikan \"Stop app when idle\" untuk Azusa bila ada.\n"
-                        + "4. Kunci Azusa di recent apps (ikon gembok).",
-                13, Ui.MUTED, false);
+        TextView guide = Ui.text(this, I18n.t("battery_guide_text"), 13, Ui.MUTED, false);
         playback.addView(guide);
         TextView appSettings = Ui.pill(this, I18n.t("open_app_settings"), false, v -> {
             try {
@@ -2506,11 +3338,14 @@ public class MainActivity extends Activity {
         version.setGravity(Gravity.CENTER);
         about.addView(version, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 4), 0, 0));
-        TextView credit = Ui.text(this, "Fork dari Rich Music (ramax100/YT-Music-Mod), "
-                + "di-rebrand jadi Azusa Music.", 13, Ui.MUTED, false);
+        TextView credit = Ui.text(this, I18n.t("about_fork"), 13, Ui.MUTED, false);
         credit.setGravity(Gravity.CENTER);
         about.addView(credit, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 10), 0, 0));
+        TextView syncNote = Ui.text(this, I18n.t("about_sync"), 13, Ui.MUTED, false);
+        syncNote.setGravity(Gravity.CENTER);
+        about.addView(syncNote, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 8), 0, 0));
         col.addView(about);
         return scroll;
     }
@@ -2596,23 +3431,29 @@ public class MainActivity extends Activity {
     }
 
     private void playNext(Store.Song song) {
-        if (current != null && song.videoId.equals(current.videoId) || inQueue(song.videoId)) {
+        if (current == null) { playSingle(song, true); return; }
+        if (song.videoId.equals(current.videoId)) {
             toast(I18n.t("already_in_queue"));
             return;
         }
+        // Sudah di antrean kamu: pindah ke paling depan.
+        userQueue.removeIf(s -> s.videoId.equals(song.videoId));
         userQueue.add(0, song);
         persistQueue();
         toast(I18n.t("will_play_next"));
+        if (nowPlayingLayer != null) rebuildNowPlaying();
     }
 
     private void addToQueue(Store.Song song) {
-        if (current != null && song.videoId.equals(current.videoId) || inQueue(song.videoId)) {
+        if (current == null) { playSingle(song, true); return; }
+        if (song.videoId.equals(current.videoId) || inQueue(song.videoId)) {
             toast(I18n.t("already_in_queue"));
             return;
         }
         userQueue.add(song);
         persistQueue();
         toast(I18n.t("added_to_queue"));
+        if (nowPlayingLayer != null) rebuildNowPlaying();
     }
 
     private void next(boolean auto) {
@@ -2873,7 +3714,7 @@ public class MainActivity extends Activity {
         FrameLayout heartBtn = Ui.iconButton(this, "heart", 24, Ui.MUTED, v -> {
             if (current == null) return;
             boolean now = store.toggleFavorite(current);
-            toast(now ? I18n.t("saved_toast") : I18n.t("removed_toast"));
+            toastFav(now);
             refreshPlayerUi();
         });
         miniHeartIcon = (Ui.Icon) heartBtn.getChildAt(0);
@@ -2904,7 +3745,7 @@ public class MainActivity extends Activity {
         boolean fav = store.isFavorite(current.videoId);
         replaceIcon(miniHeartIcon, fav ? "heart_fill" : "heart", fav ? Ui.ACCENT : Ui.MUTED);
         if (nowPlayingLayer != null) {
-            if (npPlayIcon != null) replaceIcon(npPlayIcon, playing ? "pause" : "play", Color.BLACK);
+            if (npPlayIcon != null) replaceIcon(npPlayIcon, playing ? "pause" : "play", Ui.chipOnFg());
             if (npHeartIcon != null)
                 replaceIcon(npHeartIcon, fav ? "heart_fill" : "heart", fav ? Ui.ACCENT : Ui.TEXT);
         }
@@ -2982,9 +3823,11 @@ public class MainActivity extends Activity {
         LinearLayout tabs = Ui.row(this);
         tabs.setGravity(Gravity.CENTER);
         tabs.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+        String queueLabel = userQueue.isEmpty() ? I18n.t("queue")
+                : fmt("queue_badge_fmt", userQueue.size());
         String[][] tabDefs = {
                 {"song", I18n.t("song_tab")}, {"lyrics", I18n.t("lyrics")},
-                {"queue", I18n.t("queue")}, {"related", I18n.t("related")}};
+                {"queue", queueLabel}, {"related", I18n.t("related")}};
         for (final String[] td : tabDefs) {
             TextView chip = Ui.chip(this, td[1], td[0].equals(npTab), v -> {
                 npTab = td[0];
@@ -3079,19 +3922,20 @@ public class MainActivity extends Activity {
                     store.shuffle = !store.shuffle;
                     store.save();
                     store.pushSettings();
+                    toast(I18n.t(store.shuffle ? "shuffle_on" : "shuffle_off"));
                     rebuildNowPlaying();
                 });
         npShuffleIcon = (Ui.Icon) shuffleBtn.getChildAt(0);
         controls.addView(shuffleBtn);
         controls.addView(Ui.iconButton(this, "prev", 34, Ui.TEXT, v -> prev()));
         FrameLayout playBtn = new FrameLayout(this);
-        playBtn.setBackground(Ui.round(Ui.ACCENT, 999, this));
+        playBtn.setBackground(Ui.round(Ui.chipOnBg(), 999, this));
         LinearLayout.LayoutParams pbp = Ui.lp(Ui.dp(this, 68), Ui.dp(this, 68));
         pbp.leftMargin = Ui.dp(this, 14);
         pbp.rightMargin = Ui.dp(this, 14);
         playBtn.setLayoutParams(pbp);
         boolean playing = !cuedOnly && player.isPlaying();
-        npPlayIcon = Ui.icon(this, playing ? "pause" : "play", 34, Color.BLACK);
+        npPlayIcon = Ui.icon(this, playing ? "pause" : "play", 34, Ui.chipOnFg());
         playBtn.addView(npPlayIcon, new FrameLayout.LayoutParams(
                 Ui.dp(this, 34), Ui.dp(this, 34), Gravity.CENTER));
         playBtn.setOnClickListener(v -> togglePlay());
@@ -3102,8 +3946,8 @@ public class MainActivity extends Activity {
                     store.repeat = (store.repeat + 1) % 3;
                     store.save();
                     store.pushSettings();
-                    toast(store.repeat == 0 ? "Ulang mati"
-                            : store.repeat == 1 ? "Ulang semua" : "Ulang satu");
+                    toast(I18n.t(store.repeat == 0 ? "repeat_off"
+                            : store.repeat == 1 ? "repeat_all" : "repeat_one"));
                     rebuildNowPlaying();
                 });
         npRepeatIcon = (Ui.Icon) repeatBtn.getChildAt(0);
@@ -3125,12 +3969,12 @@ public class MainActivity extends Activity {
         FrameLayout heartBtn = Ui.iconButton(this, fav ? "heart_fill" : "heart", 24,
                 fav ? Ui.ACCENT : Ui.TEXT, v -> {
                     boolean now = store.toggleFavorite(current);
-                    toast(now ? I18n.t("saved_toast") : I18n.t("removed_toast"));
+                    toastFav(now);
                     refreshPlayerUi();
                 });
         npHeartIcon = (Ui.Icon) heartBtn.getChildAt(0);
         pills.addView(heartBtn);
-        TextView favLabel = Ui.text(this, I18n.t("favorite"), 13, Ui.TEXT, true);
+        TextView favLabel = Ui.text(this, I18n.t(fav ? "favorited" : "favorite"), 13, Ui.TEXT, true);
         pills.addView(favLabel);
         TextView playlistPill = Ui.pill(this, I18n.t("add_to_playlist"), false,
                 v -> showAddToPlaylist(current));
@@ -3148,7 +3992,7 @@ public class MainActivity extends Activity {
         // Volume kecil
         LinearLayout volRow = Ui.row(this);
         volRow.setPadding(0, Ui.dp(this, 16), 0, 0);
-        volRow.addView(Ui.text(this, "Vol", 12, Ui.MUTED, true));
+        volRow.addView(Ui.text(this, I18n.t("volume"), 12, Ui.MUTED, true));
         SeekBar vol = new SeekBar(this);
         vol.setMax(100);
         vol.setProgress(Math.round(store.volume * 100));
@@ -3183,61 +4027,128 @@ public class MainActivity extends Activity {
     }
 
     private void showNpMoreMenu() {
-        final String[] items = {
-                I18n.t("download"), I18n.t("share"),
-                I18n.t("speed") + ": " + store.speed + "×",
-                "SponsorBlock: " + (store.sbOn ? "ON" : "OFF"),
-                I18n.t("autoplay") + ": " + (store.autoplay ? "ON" : "OFF"),
-                I18n.t("quality") + ": Otomatis (terbaik)"};
-        dialogBuilder().setTitle(current.title).setItems(items, (d, which) -> {
-            switch (which) {
-                case 0: downloadSong(current); break;
-                case 1: shareSong(current); break;
-                case 2: {
-                    float[] speeds = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f};
-                    int idx = 2;
-                    for (int i = 0; i < speeds.length; i++)
-                        if (Math.abs(speeds[i] - store.speed) < 0.01f) idx = i;
-                    store.speed = speeds[(idx + 1) % speeds.length];
-                    store.save();
-                    store.pushSettings();
-                    player.setSpeed(store.speed);
-                    toast(I18n.t("speed") + " " + store.speed + "×");
-                    break;
-                }
-                case 3:
-                    store.sbOn = !store.sbOn;
-                    store.save();
-                    store.pushSettings();
-                    applyPlayerSettings();
-                    toast("SponsorBlock " + (store.sbOn ? "ON" : "OFF"));
-                    break;
-                case 4:
-                    store.autoplay = !store.autoplay;
-                    store.save();
-                    store.pushSettings();
-                    toast(I18n.t("autoplay") + " " + (store.autoplay ? "ON" : "OFF"));
-                    break;
-                case 5:
-                    toast(I18n.t("quality") + ": Otomatis (terbaik)");
-                    break;
+        if (current == null) return;
+        final Store.Song song = current;
+        List<MenuEntry> entries = new ArrayList<MenuEntry>();
+        entries.add(new MenuEntry(I18n.t("download"), () -> downloadSong(song)));
+        entries.add(new MenuEntry(I18n.t("share"), () -> shareSong(song)));
+        if (!song.artistBrowseId.isEmpty() || !song.artist.isEmpty()) {
+            entries.add(new MenuEntry(I18n.t("go_to_artist"), () -> goToArtist(song)));
+        }
+        entries.add(new MenuEntry(I18n.t(store.autoplay ? "autoplay_on" : "autoplay_off"), () -> {
+            store.autoplay = !store.autoplay;
+            store.save();
+            store.pushSettings();
+            toast(I18n.t(store.autoplay ? "autoplay_on" : "autoplay_off"));
+        }));
+        entries.add(new MenuEntry(I18n.t("speed") + " · " + formatSpeed(store.speed) + "×", () -> {
+            float[] speeds = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f};
+            int idx = 2;
+            for (int i = 0; i < speeds.length; i++)
+                if (Math.abs(speeds[i] - store.speed) < 0.01f) idx = i;
+            store.speed = speeds[(idx + 1) % speeds.length];
+            store.save();
+            store.pushSettings();
+            player.setSpeed(store.speed);
+            toast(I18n.t("speed") + ": " + formatSpeed(store.speed) + "×");
+        }));
+        entries.add(new MenuEntry(I18n.t(store.ytHq ? "quality_max" : "quality_ytm"), () -> {
+            store.ytHq = !store.ytHq;
+            store.save();
+            applyPlayerSettings();
+            toast(I18n.t(store.ytHq ? "quality_max" : "quality_ytm"));
+            // Terapkan langsung: resolve ulang stream lagu ini di posisi sama.
+            if (current != null && !cuedOnly) {
+                player.playAt(current.videoId, current.title, current.artist,
+                        current.thumbnail, player.positionMs(), player.isPlaying());
             }
-        }).show();
+        }));
+        entries.add(new MenuEntry(store.sbOn ? I18n.t("sponsorblock_on") : "SponsorBlock", () -> {
+            store.sbOn = !store.sbOn;
+            store.save();
+            store.pushSettings();
+            applyPlayerSettings();
+            toast(I18n.t(store.sbOn ? "sponsorblock_on" : "sponsorblock_off"));
+        }));
+        showMenuDialog(song.title, entries);
+    }
+
+    private String formatSpeed(float speed) {
+        if (speed == Math.round(speed)) return String.valueOf(Math.round(speed));
+        String s = String.format(Locale.US, "%.2f", speed);
+        while (s.endsWith("0")) s = s.substring(0, s.length() - 1);
+        if (s.endsWith(".")) s = s.substring(0, s.length() - 1);
+        return s;
     }
 
     private void showSleepTimer() {
-        String[] items = {"15 menit", "30 menit", "45 menit", "60 menit", I18n.t("cancel") + " timer"};
-        dialogBuilder().setTitle(I18n.t("sleep_timer")).setItems(items, (d, which) -> {
-            if (which == 4) {
-                sleepAtMs = 0;
-                toast(I18n.t("sleep_timer") + " " + I18n.t("cancel").toLowerCase(Locale.US));
-            } else {
-                int minutes = new int[]{15, 30, 45, 60}[which];
-                sleepAtMs = System.currentTimeMillis() + minutes * 60000L;
-                toast(I18n.t("sleep_timer") + ": " + minutes + " menit");
+        boolean active = sleepAtMs > System.currentTimeMillis();
+        LinearLayout wrap = Ui.col(this);
+        wrap.setPadding(Ui.dp(this, 20), Ui.dp(this, 12), Ui.dp(this, 20), Ui.dp(this, 8));
+        wrap.addView(Ui.text(this,
+                I18n.t(active ? "sleep_active_hint" : "sleep_hint"), 14, Ui.MUTED, false),
+                Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, Ui.dp(this, 14)));
+        final AlertDialog[] holder = new AlertDialog[1];
+        LinearLayout presets = Ui.row(this);
+        for (final int minutes : new int[]{15, 30, 45, 60}) {
+            TextView chip = Ui.chip(this, minutes + " " + I18n.t("minutes"), false, v -> {
+                startSleepTimer(minutes);
+                if (holder[0] != null) holder[0].dismiss();
+            });
+            LinearLayout.LayoutParams cp = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            cp.rightMargin = Ui.dp(this, 8);
+            presets.addView(chip, cp);
+        }
+        wrap.addView(presets);
+        wrap.addView(fieldLabel(I18n.t("custom_minutes")),
+                Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 16), 0, 0));
+        final EditText custom = input(I18n.t("custom_minutes_hint"), false);
+        custom.setInputType(InputType.TYPE_CLASS_NUMBER);
+        wrap.addView(custom);
+        LinearLayout actions = Ui.row(this);
+        actions.setGravity(Gravity.END);
+        TextView cancelBtn = Ui.pill(this,
+                I18n.t(active ? "cancel_timer" : "close"), false, v -> {
+            if (active) startSleepTimer(0);
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        actions.addView(cancelBtn);
+        TextView startBtn = Ui.pill(this, I18n.t("start"), true, v -> {
+            int minutes;
+            try {
+                minutes = Integer.parseInt(custom.getText().toString().trim());
+            } catch (Exception e) {
+                return;
             }
-            rebuildNowPlaying();
-        }).show();
+            if (minutes < 0 || minutes > 240) return;
+            startSleepTimer(minutes);
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        LinearLayout.LayoutParams sp = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        sp.leftMargin = Ui.dp(this, 10);
+        actions.addView(startBtn, sp);
+        wrap.addView(actions, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 16), 0, Ui.dp(this, 4)));
+        holder[0] = dialogBuilder()
+                .setTitle(I18n.t("sleep_timer"))
+                .setView(wrap)
+                .create();
+        holder[0].show();
+    }
+
+    private void startSleepTimer(int minutes) {
+        if (minutes > 0) {
+            sleepAtMs = System.currentTimeMillis() + minutes * 60000L;
+            toast(fmt("sleep_in_fmt", minutes));
+        } else {
+            sleepAtMs = 0;
+            toast(I18n.t("sleep_cancelled"));
+        }
+        if (nowPlayingLayer != null) rebuildNowPlaying();
     }
 
     // ---- Lirik ----
@@ -3333,7 +4244,16 @@ public class MainActivity extends Activity {
             }
             return;
         }
-        box.addView(errorView(I18n.t("no_lyrics"), null));
+        box.addView(emptyView("mic", I18n.t("empty_lyrics_title"), "",
+                    I18n.t("retry"), () -> {
+                        lyricsData = null;
+                        lyricsForVideoId = "";
+                        if (lyricsBox != null) {
+                            lyricsBox.removeAllViews();
+                            lyricsBox.addView(loadingView());
+                        }
+                        ensureLyrics();
+                    }));
     }
 
     private void parseLrc(String lrc) {
@@ -3401,6 +4321,24 @@ public class MainActivity extends Activity {
 
     // ---- Antrean ----
     private void buildQueueTab(LinearLayout body) {
+        List<Store.Song> upcoming = new ArrayList<Store.Song>();
+        for (int i = qIndex + 1; i < queue.size(); i++) upcoming.add(queue.get(i));
+        if (current == null && userQueue.isEmpty() && upcoming.isEmpty()) {
+            body.addView(emptyView("queue", I18n.t("empty_queue_title"),
+                    I18n.t("empty_queue_sub"), null, null));
+            return;
+        }
+        if (!queueContext.isEmpty()) {
+            TextView ctx = Ui.text(this, fmt("playing_from_fmt", queueContext),
+                    14, Ui.MUTED, false);
+            body.addView(ctx, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 6), 0, Ui.dp(this, 4)));
+        }
+        body.addView(Ui.text(this,
+                I18n.t(store.autoplay ? "queue_note_autoplay" : "queue_note_noautoplay"),
+                13, Ui.MUTED, false),
+                Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, Ui.dp(this, 8)));
         body.addView(Ui.text(this, I18n.t("now_playing"), 16, Ui.TEXT, true),
                 Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                         0, Ui.dp(this, 6), 0, Ui.dp(this, 6)));
@@ -3412,15 +4350,17 @@ public class MainActivity extends Activity {
         }
         if (!userQueue.isEmpty()) {
             LinearLayout head = Ui.row(this);
-            TextView t = Ui.text(this, I18n.t("your_queue"), 16, Ui.TEXT, true);
+            TextView t = Ui.text(this, fmt("your_queue_fmt", userQueue.size()),
+                    16, Ui.TEXT, true);
             LinearLayout.LayoutParams tp = Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT);
             tp.weight = 1;
             head.addView(t, tp);
-            TextView clear = Ui.text(this, I18n.t("clear_queue"), 13, Ui.ACCENT, true);
+            TextView clear = Ui.text(this, I18n.t("clear"), 13, Ui.ACCENT, true);
             clear.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
             clear.setOnClickListener(v -> {
                 userQueue.clear();
                 persistQueue();
+                toast(I18n.t("queue_cleared"));
                 rebuildNowPlaying();
             });
             head.addView(clear);
@@ -3429,28 +4369,25 @@ public class MainActivity extends Activity {
             for (int i = 0; i < userQueue.size(); i++) {
                 final int idx = i;
                 final Store.Song s = userQueue.get(i);
-                LinearLayout wrap = Ui.row(this);
-                View rowView = songRow(s, 0, () -> {
+                body.addView(songRowMenu(s, i + 1, () -> {
                     userQueue.remove(idx);
                     queue.add(qIndex + 1, s);
                     qIndex++;
                     startCurrent(true);
-                });
-                LinearLayout.LayoutParams rp = Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT);
-                rp.weight = 1;
-                wrap.addView(rowView, rp);
-                wrap.addView(Ui.iconButton(this, "x", 20, Ui.MUTED, v -> {
-                    userQueue.remove(idx);
-                    persistQueue();
-                    rebuildNowPlaying();
-                }));
-                body.addView(wrap);
+                }, () -> showSongMenuInQueue(s, idx, () -> rebuildNowPlaying())));
             }
+        } else {
+            body.addView(Ui.text(this, I18n.t("your_queue"), 16, Ui.TEXT, true),
+                    Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            0, Ui.dp(this, 18), 0, Ui.dp(this, 6)));
+            body.addView(Ui.text(this, I18n.t("queue_empty_hint"), 14, Ui.MUTED, false),
+                    Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, Ui.dp(this, 6)));
         }
-        List<Store.Song> upcoming = new ArrayList<Store.Song>();
-        for (int i = qIndex + 1; i < queue.size(); i++) upcoming.add(queue.get(i));
         if (!upcoming.isEmpty()) {
-            body.addView(Ui.text(this, I18n.t("up_next_radio"), 16, Ui.TEXT, true),
+            body.addView(Ui.text(this, fmt("from_radio_fmt", upcoming.size()),
+                    16, Ui.TEXT, true),
                     Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 18), 0, Ui.dp(this, 6)));
             for (int i = 0; i < upcoming.size(); i++) {
@@ -3460,8 +4397,6 @@ public class MainActivity extends Activity {
                     startCurrent(true);
                 }));
             }
-        } else if (userQueue.isEmpty()) {
-            body.addView(errorView(I18n.t("empty_here"), null));
         }
     }
 
@@ -3469,10 +4404,24 @@ public class MainActivity extends Activity {
     private void buildRelatedTab(final LinearLayout body) {
         if (relatedData != null) {
             JSONArray sections = relatedData.optJSONArray("sections");
-            if (sections != null && sections.length() > 0) {
+            boolean hasItems = false;
+            if (sections != null) {
+                for (int i = 0; i < sections.length(); i++) {
+                    JSONObject sec = sections.optJSONObject(i);
+                    JSONArray items = sec == null ? null : sec.optJSONArray("items");
+                    if (items != null && items.length() > 0) { hasItems = true; break; }
+                }
+            }
+            if (hasItems) {
                 // Tutup NP saat item terkait diklik ditangani onItemClick (detail di bawah NP
                 // tidak terlihat), jadi bungkus: klik kartu/baris menutup NP dulu.
                 addSections(body, sections);
+                return;
+            }
+            if (sections != null) {
+                body.addView(emptyView("note", I18n.t("empty_detail_title"),
+                        I18n.t("empty_detail_sub"), I18n.t("retry"),
+                        () -> { relatedData = null; rebuildNowPlaying(); }));
                 return;
             }
         }
@@ -3539,7 +4488,7 @@ public class MainActivity extends Activity {
             if (sleepAtMs > 0 && System.currentTimeMillis() >= sleepAtMs) {
                 sleepAtMs = 0;
                 try { player.pause(); } catch (Exception ignored) {}
-                toast(I18n.t("sleep_timer"));
+                toast(I18n.t("sleep_paused"));
                 refreshPlayerUi();
             }
             if (current == null || cuedOnly) return;

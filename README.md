@@ -35,17 +35,28 @@ build-tools 35.0.0, NDK 27, JDK 17. Path SDK/NDK di `build-apk.sh` dan
 
 ```bash
 cargo test
-./build-apk.sh   # hasil: dist/azusa-music-rust.apk
+./build-apk.sh   # hasil: dist/azusa-music-rust-v1.0.1.apk
 ```
 
 Package `id.web.ariardn.azusamusic`, minSdk 24, targetSdk 35, arm64-v8a.
-APK debug ditandatangani debug keystore lokal (tidak masuk repo).
+APK debug ditandatangani debug keystore lokal (tidak masuk repo, jangan
+dihapus/digenerate ulang — sertifikat beda pada package sama membuat
+install update gagal; keystore yang sama dipakai sejak v1.0.0).
+
+Catatan v1.0.1 (2026-12-27): signing dibuat v1+v2+v3 eksplisit, dan login
+Google diperbaiki. Sebelumnya redirect_to langsung ke
+`azusa://auth-callback` yang belum terdaftar di Supabase Redirect URLs,
+sehingga sesudah login di browser Supabase melempar ke Site URL web dan
+aplikasi tidak pernah menerima callback. Sekarang redirect lewat
+`https://azusa-music.vercel.app/app-callback.html` (domain yang sudah
+terdaftar) yang meneruskan parameter ke deep link aplikasi.
 
 ## Catatan jujur
 
-- Login Google memakai browser sistem + PKCE dengan deep link
-  `azusa://auth-callback`; URI itu harus terdaftar di Supabase
-  Authentication → URL Configuration → Redirect URLs. Login
+- Login Google memakai browser sistem + PKCE, redirect lewat
+  `https://azusa-music.vercel.app/app-callback.html` lalu deep link
+  `azusa://auth-callback`; tidak perlu mendaftarkan skema azusa:// di
+  Supabase karena domain web sudah masuk allowlist. Login
   email+password tidak tergantung itu.
 - Pemutaran latar di HP dengan penghemat baterai agresif (mis. Infinix XOS)
   bisa tetap dibunuh OEM; aplikasi menyediakan panduan pengaturan baterai

@@ -13,7 +13,7 @@ BT="$SDK/build-tools/35.0.0"
 ANDROID_JAR="$SDK/platforms/android-35/android.jar"
 BUILD="build-apk"
 SO="target/aarch64-linux-android/release/libazusa_core.so"
-APK_OUT="dist/azusa-music-rust.apk"
+APK_OUT="dist/azusa-music-rust-v1.0.1.apk"
 JNI_SYMBOL="Java_id_web_ariardn_azusamusic_Core_nativeCall"
 
 for tool in "$BT/aapt2" "$BT/d8" "$BT/zipalign" "$BT/apksigner" "$ANDROID_JAR"; do
@@ -42,8 +42,8 @@ mkdir -p "$BUILD/compiled" "$BUILD/gen" "$BUILD/classes" "$BUILD/dex" \
     --manifest android/AndroidManifest.xml \
     --min-sdk-version 24 \
     --target-sdk-version 35 \
-    --version-code 1 \
-    --version-name 1.0.0 \
+    --version-code 2 \
+    --version-name 1.0.1 \
     --java "$BUILD/gen" \
     "$BUILD/compiled/res.zip"
 
@@ -78,7 +78,11 @@ echo "==> [6/8] zipalign -P 16 (halaman 16 KB)"
 "$BT/zipalign" -f -P 16 4 "$BUILD/with-dex.apk" "$BUILD/aligned.apk"
 
 echo "==> [7/8] apksigner (keystore debug lokal)"
+# PENTING: debug.keystore yang sama wajib dipakai untuk semua update.
+# Sertifikat beda pada package yang sama = install gagal di HP pengguna.
+# File ini lokal saja (di-.gitignore), jangan dihapus/digenerate ulang.
 if [ ! -f debug.keystore ]; then
+    echo "PERINGATAN: debug.keystore tidak ada, membuat baru. APK hasil build ini TIDAK bisa meng-update instalasi lama." >&2
     keytool -genkeypair -v \
         -keystore debug.keystore \
         -alias azusa-debug \
@@ -86,7 +90,13 @@ if [ ! -f debug.keystore ]; then
         -storepass android -keypass android \
         -dname "CN=Azusa Music Debug,O=Azusa,C=ID"
 fi
+# v1+v2+v3 eksplisit: v1 untuk installer lama/OEM yang masih memeriksanya,
+# v2/v3 untuk Android modern; v4 dimatikan (tidak ada .idsig pendamping).
 "$BT/apksigner" sign \
+    --v1-signing-enabled true \
+    --v2-signing-enabled true \
+    --v3-signing-enabled true \
+    --v4-signing-enabled false \
     --ks debug.keystore \
     --ks-key-alias azusa-debug \
     --ks-pass pass:android \
@@ -97,6 +107,10 @@ fi
 echo "==> [8/8] verifikasi"
 BADGING="$("$BT/aapt2" dump badging "$APK_OUT")"
 echo "$BADGING" | grep -E "^(package|minSdkVersion|targetSdkVersion|launchable-activity|native-code):" || true
+echo "$BADGING" | grep -q "^package: name='id.web.ariardn.azusamusic' versionCode='2' versionName='1.0.1'" \
+    || { echo "ERROR: package/versi badging tidak sesuai" >&2; exit 1; }
+echo "$BADGING" | grep -q "^launchable-activity: name='id.web.ariardn.azusamusic.MainActivity'" \
+    || { echo "ERROR: launchable-activity bukan id.web.ariardn.azusamusic.MainActivity" >&2; exit 1; }
 echo "$BADGING" | grep -q "^launchable-activity:" \
     || { echo "ERROR: launchable-activity tidak ada di badging" >&2; exit 1; }
 echo "$BADGING" | grep -q "^minSdkVersion:'24'" \
@@ -119,8 +133,18 @@ echo "$ZIP_LISTING" | grep -Eq "[[:space:]]classes\.dex$" \
     || { echo "ERROR: zipalign -c -P 16 gagal" >&2; exit 1; }
 echo "zipalign -c -P 16: OK"
 
-"$BT/apksigner" verify --verbose "$APK_OUT" \
+SIGN_VERIFY="$("$BT/apksigner" verify --verbose "$APK_OUT")" \
     || { echo "ERROR: apksigner verify gagal" >&2; exit 1; }
+echo "$SIGN_VERIFY"
+echo "$SIGN_VERIFY" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" \
+    || { echo "ERROR: tanda tangan v2 tidak valid" >&2; exit 1; }
+echo "$SIGN_VERIFY" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" \
+    || { echo "ERROR: tanda tangan v3 tidak valid" >&2; exit 1; }
+# v1 hanya diperiksa apksigner untuk minSdk < 24; paksa cek dengan --min-sdk-version 21
+# supaya tanda tangan JAR terbukti valid juga.
+"$BT/apksigner" verify --verbose --min-sdk-version 21 "$APK_OUT" | grep -q "Verified using v1 scheme (JAR signing): true" \
+    || { echo "ERROR: tanda tangan v1 tidak valid" >&2; exit 1; }
+echo "tanda tangan v1+v2+v3: OK"
 
 NDK_DIR="$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)"
 LLVM_BIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"

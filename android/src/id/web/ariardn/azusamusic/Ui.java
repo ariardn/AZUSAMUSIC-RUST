@@ -125,10 +125,14 @@ public final class Ui {
         return t;
     }
 
+    /** Warna aktif chip/segment ala web: putih teks hitam (gelap) / hitam teks putih (terang). */
+    public static int chipOnBg() { return dark ? Color.WHITE : 0xFF121212; }
+    public static int chipOnFg() { return dark ? Color.BLACK : Color.WHITE; }
+
     public static TextView chip(Context c, String label, boolean selected, View.OnClickListener click) {
-        TextView t = text(c, label, 13, selected ? Color.BLACK : TEXT, true);
+        TextView t = text(c, label, 13, selected ? chipOnFg() : TEXT, true);
         t.setGravity(Gravity.CENTER);
-        t.setBackground(round(selected ? ACCENT : ELEVATED, 999, c));
+        t.setBackground(round(selected ? chipOnBg() : ELEVATED, 999, c));
         t.setPadding(dp(c, 14), dp(c, 8), dp(c, 14), dp(c, 8));
         t.setMinHeight(dp(c, 40));
         if (click != null) t.setOnClickListener(click);
@@ -309,6 +313,10 @@ public final class Ui {
                     p.lineTo(x + 7 * u, y + 20 * u); p.close();
                     paint.setStyle(name.equals("bookmark_fill") ? Paint.Style.FILL : Paint.Style.STROKE);
                     cv.drawPath(p, paint); break;
+                case "chevron_up":
+                    paint.setStyle(Paint.Style.STROKE);
+                    p.moveTo(x + 5 * u, y + 15 * u); p.lineTo(x + 12 * u, y + 8 * u); p.lineTo(x + 19 * u, y + 15 * u);
+                    cv.drawPath(p, paint); break;
                 case "chevron_down":
                     paint.setStyle(Paint.Style.STROKE);
                     p.moveTo(x + 5 * u, y + 9 * u); p.lineTo(x + 12 * u, y + 16 * u); p.lineTo(x + 19 * u, y + 9 * u);
@@ -388,6 +396,49 @@ public final class Ui {
         f.addView(i, p);
         if (click != null) f.setOnClickListener(click);
         return f;
+    }
+
+    /** Logo Azusa asli (web public/logo.svg): kotak hitam rounded,
+     *  huruf A hijau (#1ed760) + segitiga play putih. */
+    public static class Logo extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        public Logo(Context c) { super(c); }
+        @Override protected void onDraw(Canvas cv) {
+            float w = getWidth(), h = getHeight();
+            float s = Math.min(w, h);
+            if (s <= 0) return;
+            float x = (w - s) / 2f, y = (h - s) / 2f;
+            float u = s / 512f; // viewBox logo.svg
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.BLACK);
+            cv.drawRoundRect(new RectF(x, y, x + s, y + s), 112f * u, 112f * u, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setColor(0xFF1ED760);
+            paint.setStrokeWidth(64f * u);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            Path a = new Path();
+            a.moveTo(x + 116f * u, y + 416f * u);
+            a.lineTo(x + 256f * u, y + 96f * u);
+            a.lineTo(x + 396f * u, y + 416f * u);
+            cv.drawPath(a, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.WHITE);
+            Path play = new Path();
+            play.moveTo(x + 228f * u, y + 268f * u);
+            play.lineTo(x + 228f * u, y + 356f * u);
+            play.lineTo(x + 308f * u, y + 312f * u);
+            play.close();
+            cv.drawPath(play, paint);
+        }
+    }
+
+    public static Logo logo(Context c, int sizeDp) {
+        Logo v = new Logo(c);
+        LinearLayout.LayoutParams p = lp(dp(c, sizeDp), dp(c, sizeDp));
+        p.gravity = Gravity.CENTER_HORIZONTAL;
+        v.setLayoutParams(p);
+        return v;
     }
 
     // ---------- Cover ----------

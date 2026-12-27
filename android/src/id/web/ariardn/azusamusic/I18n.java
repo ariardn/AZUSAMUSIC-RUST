@@ -15,6 +15,7 @@ public final class I18n {
         p("search", "Cari", "Search");
         p("charts", "Tangga Lagu", "Charts");
         p("library", "Library Kamu", "Your Library");
+        p("library_title", "Library", "Library");
         p("settings", "Pengaturan", "Settings");
         p("loading", "Memuat…", "Loading…");
         p("retry", "Coba lagi", "Try again");
@@ -34,6 +35,7 @@ public final class I18n {
         p("save", "Simpan", "Save");
         p("saved", "Tersimpan", "Saved");
         p("liked_songs", "Lagu Disukai", "Liked Songs");
+        p("liked_songs_shelf", "Lagu disukai", "Liked songs");
         p("your_playlists", "Playlist kamu", "Your playlists");
         p("recently_played", "Baru diputar", "Recently played");
         p("mix_for_you", "Mix buat kamu", "Mix for you");
@@ -66,8 +68,8 @@ public final class I18n {
         p("add_to_playlist", "Tambah ke playlist", "Add to playlist");
         p("go_to_artist", "Ke halaman artis", "Go to artist");
         p("already_in_queue", "Sudah ada di antrean", "Already in queue");
-        p("added_to_queue", "Ditambahkan ke antrean", "Added to queue");
-        p("will_play_next", "Akan diputar berikutnya", "Will play next");
+        p("added_to_queue", "Ditambah ke antrean", "Added to your queue");
+        p("will_play_next", "Diputar berikutnya", "Playing next");
         p("account", "Akun", "Account");
         p("appearance", "Tampilan", "Appearance");
         p("theme", "Tema", "Theme");
@@ -83,7 +85,7 @@ public final class I18n {
         p("change_name", "Ubah nama", "Change name");
         p("save_name", "Simpan nama", "Save name");
         p("clear_history", "Hapus riwayat putar", "Clear play history");
-        p("version", "Versi 1.0.0", "Version 1.0.0");
+        p("version", "Versi 1.0.1", "Version 1.0.1");
         p("login_title", "Masuk ke Azusa", "Log in to Azusa");
         p("login_sub", "Playlist, lagu favorit, dan rekomendasi personalmu tersimpan di akun Azusa.",
                 "Your playlists, favorite songs, and personal recommendations are saved in your Azusa account.");
@@ -92,13 +94,13 @@ public final class I18n {
         p("email", "Email", "Email");
         p("password", "Password", "Password");
         p("display_name", "Nama tampilan", "Display name");
-        p("login", "Masuk", "Log in");
+        p("login", "Masuk", "Sign in");
         p("register", "Daftar", "Sign up");
         p("forgot_password", "Lupa password?", "Forgot password?");
-        p("no_account", "Belum punya akun? Daftar", "Don't have an account? Sign up");
-        p("have_account", "Sudah punya akun? Masuk", "Already have an account? Log in");
-        p("check_email", "Cek email kamu untuk konfirmasi akun, lalu masuk.",
-                "Check your email to confirm your account, then log in.");
+        p("no_account", "Belum punya akun? Daftar", "No account yet? Sign up");
+        p("have_account", "Sudah punya akun? Masuk", "Already have an account? Sign in");
+        p("check_email", "Akun dibuat. Cek email kamu untuk konfirmasi, lalu masuk.",
+                "Account created. Check your email to confirm, then sign in.");
         p("reset_sent", "Link reset password dikirim ke email kamu.",
                 "A password reset link was sent to your email.");
         p("rename", "Ganti nama", "Rename");
@@ -113,15 +115,17 @@ public final class I18n {
         p("empty_here", "Belum ada apa-apa di sini.", "Nothing here yet.");
         p("no_lyrics", "Lirik belum tersedia untuk lagu ini.", "Lyrics aren't available for this song yet.");
         p("your_queue", "Antrean kamu", "Your queue");
-        p("up_next_radio", "Berikutnya dari radio", "Up next from radio");
-        p("clear_queue", "Bersihkan antrean", "Clear queue");
-        p("confirm_again", "Klik sekali lagi untuk konfirmasi", "Tap once more to confirm");
-        p("saved_toast", "Tersimpan", "Saved");
-        p("removed_toast", "Dihapus", "Removed");
+        p("up_next_radio", "Dari radio", "From radio");
+        p("clear_queue", "Bersihkan", "Clear");
+        p("confirm_again", "Yakin? Klik lagi untuk hapus", "Sure? Click again to clear");
+        p("confirm_delete", "Yakin? Klik lagi untuk hapus", "Sure? Click again to delete");
+        p("saved_toast", "Disimpan ke library", "Saved to library");
+        p("removed_toast", "Dihapus dari library", "Removed from library");
         p("downloading", "Mengunduh…", "Downloading…");
         p("download_done", "Unduhan selesai, cek folder Downloads.", "Download finished, check your Downloads folder.");
         p("importing", "Mencocokkan lagu…", "Matching songs…");
-        p("import_hint", "Tempel link Spotify / YouTube Music", "Paste a Spotify / YouTube Music link");
+        p("import_hint", "Tempel link playlist/album publik YouTube Music, YouTube, atau Spotify.",
+                "Paste a public YouTube Music, YouTube, or Spotify playlist/album link.");
         p("import_action", "Impor", "Import");
         p("battery_guide", "Panduan baterai (Infinix/XOS)", "Battery guide (Infinix/XOS)");
         p("open_app_settings", "Buka pengaturan aplikasi", "Open app settings");
@@ -131,6 +135,149 @@ public final class I18n {
         p("good_evening", "Selamat malam", "Good evening");
         p("show_all", "Tampilkan semua", "Show all");
         p("songs_count_suffix", " lagu", " songs");
+        // ---- label/toast samakan web (ID/EN) ----
+        p("create_account", "Buat akun Azusa", "Create your Azusa account");
+        p("name_placeholder", "Nama kamu", "Your name");
+        p("email_placeholder", "email@contoh.com", "email@example.com");
+        p("password_placeholder", "Minimal 6 karakter", "At least 6 characters");
+        p("email_password_required", "Email dan password wajib diisi.", "Email and password are required.");
+        p("fill_email_first", "Isi email kamu dulu, lalu klik Lupa password.", "Enter your email first, then tap Forgot password.");
+        p("no_browser", "Tidak ada browser untuk membuka login Google.", "No browser available to open Google sign-in.");
+        p("auth_wrong", "Email atau password salah.", "Wrong email or password.");
+        p("auth_registered", "Email itu sudah terdaftar. Langsung masuk saja.", "That email is already registered. Just sign in.");
+        p("auth_unconfirmed", "Email belum dikonfirmasi. Cek inbox kamu, lalu masuk lagi.", "Email not confirmed yet. Check your inbox, then sign in again.");
+        p("auth_password_short", "Password minimal 6 karakter.", "Password must be at least 6 characters.");
+        p("auth_provider_off", "Login Google belum diaktifkan. Pakai email + password dulu ya.", "Google sign-in is not enabled yet. Use email + password for now.");
+        p("auth_rate_limit", "Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.", "Too many attempts. Wait a moment and try again.");
+        p("name_saved", "Nama disimpan", "Name saved");
+        p("account_deleted", "Data akunmu sudah dihapus", "Your account data was deleted");
+        p("shuffle_on", "Acak nyala", "Shuffle on");
+        p("shuffle_off", "Acak mati", "Shuffle off");
+        p("repeat_all", "Ulangi semua", "Repeat all");
+        p("repeat_one", "Ulangi satu", "Repeat one");
+        p("repeat_off", "Ulangi mati", "Repeat off");
+        p("sponsorblock_on", "SponsorBlock nyala", "SponsorBlock on");
+        p("sponsorblock_off", "SponsorBlock mati", "SponsorBlock off");
+        p("autoplay_on", "Autoplay nyala", "Autoplay on");
+        p("autoplay_off", "Autoplay mati", "Autoplay off");
+        p("queue_cleared", "Antrean dikosongkan", "Queue cleared");
+        p("added_favorite", "Ditambah ke favorit", "Added to favorites");
+        p("removed_favorite", "Dihapus dari favorit", "Removed from favorites");
+        p("favorited", "Difavoritkan", "Favorited");
+        p("quality_ytm", "Kualitas · YouTube Music", "Quality · YouTube Music");
+        p("quality_max", "Kualitas · Maks", "Quality · Max");
+        p("volume", "Volume", "Volume");
+        p("minutes", "menit", "min");
+        p("move_up", "Naikkan", "Move up");
+        p("move_down", "Turunkan", "Move down");
+        p("remove_from_playlist", "Hapus dari playlist", "Remove from playlist");
+        p("remove_from_queue", "Hapus dari antrean", "Remove from queue");
+        p("already_in_playlist", "Sudah ada di playlist", "Already in playlist");
+        p("added_label", "Sudah ditambah", "Added");
+        p("create_and_add", "Buat & tambah", "Create & add");
+        p("new_playlist_name", "Nama playlist baru…", "New playlist name…");
+        p("find_playlist", "Cari playlist…", "Find a playlist…");
+        p("no_playlists_yet", "Belum ada playlist", "No playlists yet");
+        p("added_to_fmt", "Ditambah ke \"%s\"", "Added to \"%s\"");
+        p("removed_from_fmt", "Dihapus dari \"%s\"", "Removed from \"%s\"");
+        p("created_playlist_fmt", "Playlist \u201c%s\u201d dibuat", "Created \u201c%s\u201d");
+        p("playlist_renamed", "Nama playlist diganti", "Playlist renamed");
+        p("playlist_deleted", "Playlist dihapus", "Playlist deleted");
+        p("delete_playlist_fmt", "Hapus \u201c%s\u201d? Ini tidak bisa dibatalkan. Lagunya tetap ada di YouTube Music.", "Delete \u201c%s\u201d? This can\u2019t be undone. The songs themselves stay in YouTube Music.");
+        p("local_playlist", "Playlist lokal", "Local playlist");
+        p("playing_from_fmt", "Diputar dari %s", "Playing from %s");
+        p("your_queue_fmt", "Antrean kamu · %d", "Your queue · %d");
+        p("from_radio_fmt", "Dari radio · %d", "From radio · %d");
+        p("queue_badge_fmt", "Antrean · %d", "Queue · %d");
+        p("queue_note_autoplay", "Antrean kamu diputar dulu, lalu dilanjut radio.", "Your queue plays first. Radio fills in after.");
+        p("queue_note_noautoplay", "Antrean kamu diputar dulu. Autoplay mati, jadi putaran berhenti saat antrean habis.", "Your queue plays first. Autoplay is off, so playback stops when it ends.");
+        p("queue_empty_hint", "Belum ada antrean — ketuk ikon antrean di lagu, atau Putar berikutnya di Sedang Diputar.", "Nothing queued yet — tap the queue icon on a song, or Play next on Now Playing.");
+        p("mix_based_fmt", "Mix buat kamu · dari \u201c%s\u201d", "Mix for you · based on \u201c%s\u201d");
+        p("clear", "Bersihkan", "Clear");
+        p("remove", "Hapus", "Remove");
+        p("browse_all", "Jelajahi semua", "Browse all");
+        p("find_songs", "Cari lagu", "Find songs");
+        p("go_home", "Ke beranda", "Go home");
+        p("browse_home", "Ke beranda", "Browse home");
+        p("browse_moods", "Jelajahi mood", "Browse moods");
+        p("your_library", "Library Kamu", "Your Library");
+        // empty-state spesifik (web)
+        p("empty_liked_title", "Belum ada lagu disukai", "No liked songs yet");
+        p("empty_liked_sub", "Ketuk hati di lagu mana pun untuk menyimpannya di sini.", "Tap the heart on any song to save it here.");
+        p("empty_history_title", "Belum ada yang diputar", "Nothing played yet");
+        p("empty_history_sub", "Lagu yang kamu putar akan muncul di sini.", "Songs you play will show up here.");
+        p("empty_saved_title", "Belum ada yang tersimpan", "Nothing saved yet");
+        p("empty_saved_sub", "Buka album, playlist, atau artis lalu ketuk Simpan.", "Open any album, playlist or artist and tap Save.");
+        p("empty_playlists_sub", "Pakai Playlist baru di atas, atau impor dari YouTube Music.", "Use New playlist above, or import one from YouTube Music.");
+        p("empty_playlist_title", "Playlist ini kosong", "This playlist is empty");
+        p("empty_playlist_sub", "Buka lagu mana pun lalu ketuk Playlist untuk menambahkannya.", "Open any song and tap Playlist to add it here.");
+        p("empty_library_title", "Library kamu kosong", "Your library is empty");
+        p("empty_library_sub", "Sukai lagu, simpan album & artis, atau buka Library untuk membuat playlist", "Like songs, save albums & artists, or open Library to create a playlist");
+        p("empty_search_title", "Tidak ada hasil", "No results");
+        p("empty_search_sub", "Coba ejaan lain, atau artis, lagu, dan playlist lain.", "Try a different spelling or another artist, song, or playlist.");
+        p("search_failed", "Pencarian gagal", "Search failed");
+        p("try_again_moment", "Coba lagi sebentar lagi.", "Try again in a moment.");
+        p("empty_charts_title", "Belum ada tangga lagu", "No charts right now");
+        p("empty_moods_title", "Gagal memuat mood", "Could not load moods");
+        p("check_connection", "Cek koneksi kamu lalu coba lagi.", "Check your connection and try again.");
+        p("empty_lyrics_title", "Lirik lagu ini tidak ditemukan", "No lyrics found for this track");
+        p("empty_queue_title", "Antrean kosong", "Queue is empty");
+        p("empty_queue_sub", "Ketuk ikon antrean di lagu mana pun untuk menambahkannya di sini. Lagu yang kamu tambah diputar sebelum radio.", "Tap the queue icon on any song to add it here. Songs you add play before radio.");
+        p("empty_stats_title", "Belum ada statistik", "No stats yet");
+        p("empty_stats_sub", "Putar musik dulu — statistiknya terkumpul sambil kamu dengar.", "Play some music — totals build up as you listen.");
+        p("empty_detail_title", "Tidak ada apa-apa di sini", "Nothing here");
+        p("empty_detail_sub", "Halaman ini belum punya lagu atau album terkait.", "This page has no songs or related albums yet.");
+        p("playlist_not_found", "Playlist tidak ditemukan", "Playlist not found");
+        p("playlist_not_found_sub", "Mungkin sudah dihapus.", "It may have been deleted.");
+        // statistik
+        p("stats_title", "Statistik dengar", "Listening stats");
+        p("stats_subtitle", "Hanya di perangkat ini", "This device only");
+        p("plays_suffix", "putaran", "plays");
+        p("unknown_artist", "Tidak diketahui", "Unknown");
+        // impor / cadangan
+        p("resolving_link", "Memproses link…", "Resolving link…");
+        p("importing_label", "Mengimpor…", "Importing…");
+        p("matching_fmt", "Mencocokkan lagu %d/%d…", "Matching songs %d/%d…");
+        p("imported_fmt", "\"%s\" diimpor (%d lagu)", "Imported \"%s\" (%d songs)");
+        p("imported_missing_fmt", "\"%s\" diimpor (%d lagu, %d tidak ketemu)", "Imported \"%s\" (%d songs, %d not found)");
+        p("import_failed_fmt", "Impor gagal: %s", "Import failed: %s");
+        p("link_not_recognized", "Link tidak dikenal. Tempel link playlist publik YouTube Music, YouTube, atau Spotify.", "Link not recognized. Paste a public YouTube Music, YouTube, or Spotify playlist link.");
+        p("spotify_not_found", "Playlist Spotify tidak ditemukan — mungkin privat.", "Spotify playlist not found — it may be private.");
+        p("no_songs_matched", "Tidak ada lagu yang ketemu di katalog Azusa.", "No songs could be matched in the Azusa catalog.");
+        p("no_tracks_private", "Tidak ada lagu ditemukan (playlist mungkin privat)", "No tracks found (playlist may be private)");
+        p("imported_playlist_name", "Playlist impor", "Imported playlist");
+        p("backup_library", "Cadangkan library", "Backup library");
+        p("restore_library", "Pulihkan library", "Restore library");
+        p("backup_desc", "Unduh cadangan JSON library kamu, atau pulihkan dari file. Memulihkan mengganti library di perangkat ini lalu mengunggahnya ke akunmu.", "Download a JSON backup of your library, or restore one. Restoring replaces the library on this device and uploads it to your account.");
+        p("clear_history_desc", "Menghapus riwayat putar dan statistik dengar dari perangkat ini dan akun Azusa kamu. Favorit dan playlist tetap ada.", "Removes your play history and listening stats from this device and your Azusa account. Favorites and playlists stay.");
+        p("history_cleared", "Riwayat putar dihapus", "Play history cleared");
+        p("history_clear_failed", "Gagal menghapus riwayat putar", "Could not clear play history");
+        p("backup_downloaded", "Cadangan diunduh", "Backup downloaded");
+        p("library_restored", "Library dipulihkan", "Library restored");
+        p("restore_failed_fmt", "Gagal memulihkan: %s", "Restore failed: %s");
+        p("not_backup", "Bukan file cadangan Azusa Music", "Not an Azusa Music backup");
+        p("backup_empty", "File cadangan kosong atau tidak valid", "Backup file is empty or invalid");
+        p("restore_unreadable", "file tidak bisa dibaca", "could not read file");
+        // tentang / pengaturan
+        p("about_fork", "Fork dari ramax100/YT-Music-Mod, terima kasih.", "Forked from ramax100/YT-Music-Mod, with thanks.");
+        p("about_sync", "Playlist, favorit, riwayat, dan pengaturanmu tersimpan di akun Azusa (Supabase) dan tersinkron antar perangkat.", "Your playlists, favorites, history, and settings are stored in your Azusa account (Supabase) and synced across devices.");
+        p("battery_guide_text", "Agar lagu lanjut saat layar mati di Infinix/XOS:\n1. Phone Master \u2192 Auto-start: izinkan Azusa Music.\n2. Pengaturan \u2192 Baterai \u2192 Battery Lab / Power Marathon: jangan batasi Azusa.\n3. Matikan \"Stop app when idle\" untuk Azusa bila ada.\n4. Kunci Azusa di recent apps (ikon gembok).", "To keep music playing with the screen off on Infinix/XOS:\n1. Phone Master \u2192 Auto-start: allow Azusa Music.\n2. Settings \u2192 Battery \u2192 Battery Lab / Power Marathon: don\u2019t restrict Azusa.\n3. Turn off \"Stop app when idle\" for Azusa if present.\n4. Lock Azusa in recent apps (padlock icon).");
+        // timer tidur
+        p("sleep_hint", "Jeda putaran setelah waktu yang dipilih.", "Pause playback after the selected time.");
+        p("sleep_active_hint", "Timer sudah jalan. Pilih waktu baru untuk menggantinya.", "A timer is already running. Pick a new time to replace it.");
+        p("custom_minutes", "Custom (menit)", "Custom (minutes)");
+        p("custom_minutes_hint", "mis. 20", "e.g. 20");
+        p("start", "Mulai", "Start");
+        p("close", "Tutup", "Close");
+        p("cancel_timer", "Batalkan timer", "Cancel timer");
+        p("sleep_in_fmt", "Berhenti dalam %d menit", "Sleeping in %d min");
+        p("sleep_cancelled", "Timer tidur dibatalkan", "Sleep timer cancelled");
+        p("sleep_paused", "Timer tidur: jeda", "Sleep timer: paused");
+        p("loading_song", "Memuat…", "Loading…");
+        p("create_playlist", "Buat playlist", "Create playlist");
+        p("rename_playlist", "Ganti nama playlist", "Rename playlist");
+        p("my_playlist", "Playlist saya", "My playlist");
+
     }
 
     private I18n() {}
