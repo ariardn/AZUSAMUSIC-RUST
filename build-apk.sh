@@ -13,7 +13,7 @@ BT="$SDK/build-tools/35.0.0"
 ANDROID_JAR="$SDK/platforms/android-35/android.jar"
 BUILD="build-apk"
 SO="target/aarch64-linux-android/release/libazusa_core.so"
-APK_OUT="dist/azusa-music-rust-v1.0.3.apk"
+APK_OUT="dist/azusa-music-rust-v1.0.4.apk"
 JNI_SYMBOL="Java_id_web_ariardn_azusamusic_Core_nativeCall"
 
 for tool in "$BT/aapt2" "$BT/d8" "$BT/zipalign" "$BT/apksigner" "$ANDROID_JAR"; do
@@ -33,17 +33,28 @@ fi
 echo "==> [2/8] aapt2 compile + link resource"
 rm -rf "$BUILD"
 mkdir -p "$BUILD/compiled" "$BUILD/gen" "$BUILD/classes" "$BUILD/dex" \
-         "$BUILD/pkg/lib/arm64-v8a" dist
+         "$BUILD/pkg/lib/arm64-v8a" "$BUILD/assets/font" dist
+# Font Figtree (sama seperti web) disimpan di repo sebagai base64 teks di
+# android/font/ karena snapshot push hanya menerima UTF-8; decode di sini
+# ke assets/font/ supaya repo bisa build ulang persis sama offline.
+for w in 400 500 600 700 800 900; do
+    if [ ! -f "android/font/figtree-$w.ttf.b64" ]; then
+        echo "ERROR: android/font/figtree-$w.ttf.b64 tidak ada" >&2; exit 1
+    fi
+    base64 -d "android/font/figtree-$w.ttf.b64" > "$BUILD/assets/font/figtree-$w.ttf"
+done
+cp android/font/OFL.txt "$BUILD/assets/font/OFL.txt"
 "$BT/aapt2" compile --dir android/res -o "$BUILD/compiled/res.zip"
 # -0 arsc: resources.arsc wajib Stored (tidak terkompresi) untuk targetSdk >= 30.
 "$BT/aapt2" link -0 arsc \
     -o "$BUILD/unsigned.apk" \
     -I "$ANDROID_JAR" \
     --manifest android/AndroidManifest.xml \
+    -A "$BUILD/assets" \
     --min-sdk-version 24 \
     --target-sdk-version 35 \
-    --version-code 4 \
-    --version-name 1.0.3 \
+    --version-code 5 \
+    --version-name 1.0.4 \
     --java "$BUILD/gen" \
     "$BUILD/compiled/res.zip"
 
@@ -107,7 +118,7 @@ fi
 echo "==> [8/8] verifikasi"
 BADGING="$("$BT/aapt2" dump badging "$APK_OUT")"
 echo "$BADGING" | grep -E "^(package|minSdkVersion|targetSdkVersion|launchable-activity|native-code):" || true
-echo "$BADGING" | grep -q "^package: name='id.web.ariardn.azusamusic' versionCode='4' versionName='1.0.3'" \
+echo "$BADGING" | grep -q "^package: name='id.web.ariardn.azusamusic' versionCode='5' versionName='1.0.4'" \
     || { echo "ERROR: package/versi badging tidak sesuai" >&2; exit 1; }
 echo "$BADGING" | grep -q "^launchable-activity: name='id.web.ariardn.azusamusic.MainActivity'" \
     || { echo "ERROR: launchable-activity bukan id.web.ariardn.azusamusic.MainActivity" >&2; exit 1; }
@@ -128,6 +139,13 @@ echo "$ZIP_LISTING" | grep -Eq "Stored.*lib/arm64-v8a/libazusa_core\.so$" \
     || { echo "ERROR: libazusa_core.so tidak Stored" >&2; exit 1; }
 echo "$ZIP_LISTING" | grep -Eq "[[:space:]]classes\.dex$" \
     || { echo "ERROR: classes.dex tidak ada di APK" >&2; exit 1; }
+for w in 400 500 600 700 800 900; do
+    echo "$ZIP_LISTING" | grep -Eq "[[:space:]]assets/font/figtree-$w\.ttf$" \
+        || { echo "ERROR: assets/font/figtree-$w.ttf tidak ada di APK" >&2; exit 1; }
+done
+echo "$ZIP_LISTING" | grep -Eq "[[:space:]]assets/font/OFL\.txt$" \
+    || { echo "ERROR: assets/font/OFL.txt tidak ada di APK" >&2; exit 1; }
+echo "font Figtree 400-900 + OFL.txt di APK: OK"
 
 "$BT/zipalign" -c -P 16 -v 4 "$APK_OUT" >/dev/null \
     || { echo "ERROR: zipalign -c -P 16 gagal" >&2; exit 1; }

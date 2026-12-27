@@ -24,6 +24,11 @@ SDK: `aapt2 → javac → d8 → zipalign → apksigner`.
 - `examples/probe.rs` — probe live katalog/stream dari host.
 - `android/` — manifest, resources, dan Java (`MainActivity`, `Ui`, `Store`,
   `I18n`, `Core`, `PlayerEngine`, `PlaybackService`).
+- `android/font/` — font Figtree (sama seperti web) bobot 400–900 sebagai
+  base64 teks (`figtree-<bobot>.ttf.b64`) + lisensi `OFL.txt`. Snapshot push
+  GitHub hanya menerima file UTF-8, jadi font biner disimpan ter-encode;
+  `build-apk.sh` men-decode-nya ke `assets/font/` sebelum packaging, build
+  ulang dari repo tidak butuh unduh manual.
 - `build-apk.sh` — build APK debug + verifikasi statis otomatis.
 - `RESEARCH.md` — riset fase 0 dan acceptance test.
 
@@ -35,7 +40,7 @@ build-tools 35.0.0, NDK 27, JDK 17. Path SDK/NDK di `build-apk.sh` dan
 
 ```bash
 cargo test
-./build-apk.sh   # hasil: dist/azusa-music-rust-v1.0.3.apk
+./build-apk.sh   # hasil: dist/azusa-music-rust-v1.0.4.apk
 ```
 
 Package `id.web.ariardn.azusamusic`, minSdk 24, targetSdk 35, arm64-v8a.
@@ -64,3 +69,9 @@ terdaftar) yang meneruskan parameter ke deep link aplikasi.
 - Katalog/stream memakai API privat YouTube (InnerTube) tanpa kontrak
   stabilitas; tabel client di kode Rust dirancang mudah dirotasi.
 - Fork web dari ramax100/YT-Music-Mod, terima kasih.
+
+Catatan v1.0.4 (2026-12-27): font Figtree seperti versi web (Google Fonts
+wght 400;500;600;700;800;900, lisensi SIL OFL 1.1 di `android/font/OFL.txt`
+dan ikut di APK sebagai `assets/font/OFL.txt`). Dipakai static per bobot
+(instance dari variable font resmi, subset latin) supaya bobot persis di
+semua Android API >= 24, diterapkan ke semua teks UI/dialog/toast/input.

@@ -418,7 +418,58 @@ public final class Ui {
         return textW(c, s, sp, color, bold ? 700 : 400);
     }
 
-    /** Teks dengan bobot CSS (400/500/600/700/800/900) + letter-spacing body -0.01em. */
+    // ===== Font Figtree (sama seperti web: Google Fonts wght 400..900) =====
+    // Static per bobot dari variable font resmi (subset latin), dibundle di
+    // assets/font/figtree-<bobot>.ttf; sumber base64 + lisensi OFL di
+    // android/font/. Static dipakai supaya bobot persis di semua API >= 24
+    // (variable font wght baru andal API 31+).
+    private static final int[] FONT_WEIGHTS = {400, 500, 600, 700, 800, 900};
+    private static final Typeface[] FONT_CACHE = new Typeface[FONT_WEIGHTS.length];
+
+    /** Typeface Figtree bobot terdekat (400/500/600/700/800/900), di-cache.
+     *  Gagal muat -> DEFAULT_BOLD/DEFAULT supaya UI tetap jalan. */
+    public static Typeface font(Context c, int weight) {
+        int idx = 0;
+        for (int i = 0; i < FONT_WEIGHTS.length; i++) {
+            if (Math.abs(FONT_WEIGHTS[i] - weight)
+                    <= Math.abs(FONT_WEIGHTS[idx] - weight)) idx = i;
+        }
+        if (FONT_CACHE[idx] == null) {
+            try {
+                FONT_CACHE[idx] = Typeface.createFromAsset(c.getAssets(),
+                        "font/figtree-" + FONT_WEIGHTS[idx] + ".ttf");
+            } catch (Exception e) {
+                FONT_CACHE[idx] = FONT_WEIGHTS[idx] >= 600
+                        ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT;
+            }
+        }
+        return FONT_CACHE[idx];
+    }
+
+    /** Terapkan Figtree ke semua TextView/EditText/Button di pohon view
+     *  (dialog sistem, toast): tombol 700, teks bold lama 700, sisanya 400.
+     *  Teks yang sudah Figtree dari textW tidak diubah bobotnya. */
+    public static void applyFontTree(Context c, View v) {
+        if (v instanceof TextView) {
+            TextView t = (TextView) v;
+            Typeface cur = t.getTypeface();
+            boolean already = false;
+            for (Typeface f : FONT_CACHE) if (f != null && f == cur) already = true;
+            if (!already) {
+                int w = (v instanceof android.widget.Button
+                        || (cur != null && cur.isBold())) ? 700 : 400;
+                t.setTypeface(font(c, w));
+            }
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                applyFontTree(c, g.getChildAt(i));
+            }
+        }
+    }
+
+    /** Teks Figtree bobot CSS (400/500/600/700/800/900) + letter-spacing body -0.01em. */
     public static TextView textW(Context c, String s, float sp, int color, int weight) {
         TextView t = new TextView(c);
         t.setText(s == null ? "" : s);
@@ -426,15 +477,7 @@ public final class Ui {
         t.setTextColor(color);
         t.setIncludeFontPadding(false);
         t.setLetterSpacing(-0.01f);
-        if (weight >= 600) {
-            if (android.os.Build.VERSION.SDK_INT >= 28) {
-                t.setTypeface(Typeface.create(Typeface.DEFAULT, weight, false));
-            } else {
-                t.setTypeface(Typeface.DEFAULT_BOLD);
-            }
-        } else if (weight >= 500 && android.os.Build.VERSION.SDK_INT >= 28) {
-            t.setTypeface(Typeface.create(Typeface.DEFAULT, weight, false));
-        }
+        t.setTypeface(font(c, weight));
         return t;
     }
 

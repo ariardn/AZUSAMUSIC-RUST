@@ -313,6 +313,8 @@ public class MainActivity extends Activity {
         e.setHintTextColor(Ui.MUTED);
         e.setTextColor(Ui.TEXT);
         e.setTextSize(15);
+        e.setTypeface(Ui.font(this, 400));
+        e.setLetterSpacing(-0.01f);
         e.setSingleLine(true);
         e.setBackground(Ui.roundStroke(Ui.BG, Ui.BORDER, 10, this));
         e.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
@@ -399,7 +401,6 @@ public class MainActivity extends Activity {
 
         final TextView submit = Ui.pill(this, register ? I18n.t("register") : I18n.t("login"), true, null);
         submit.setTextSize(16);
-        submit.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         submit.setOnClickListener(v -> {
             String email = emailInput.getText().toString().trim();
             String pass = passInput.getText().toString();
@@ -833,6 +834,8 @@ public class MainActivity extends Activity {
                     View child = g.getChildAt(i);
                     if (child instanceof TextView) {
                         ((TextView) child).setTextColor(Color.WHITE);
+                        ((TextView) child).setTypeface(Ui.font(this, 500));
+                        ((TextView) child).setLetterSpacing(-0.01f);
                         ((TextView) child).setTextSize(14);
                         ((TextView) child).setPadding(Ui.dp(this, 22), Ui.dp(this, 13),
                                 Ui.dp(this, 22), Ui.dp(this, 13));
@@ -1277,6 +1280,8 @@ public class MainActivity extends Activity {
         input.setHintTextColor(Ui.MUTED);
         input.setTextColor(Ui.TEXT);
         input.setTextSize(16);
+        input.setTypeface(Ui.font(this, 400));
+        input.setLetterSpacing(-0.01f);
         input.setSingleLine(true);
         input.setBackgroundColor(Color.TRANSPARENT);
         input.setText(searchQuery);
@@ -2320,6 +2325,17 @@ public class MainActivity extends Activity {
                     getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 32));
             d.getWindow().setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
+        d.setOnShowListener(dlg -> {
+            if (d.getWindow() != null) {
+                Ui.applyFontTree(this, d.getWindow().getDecorView());
+            }
+            try {
+                android.widget.Button pos = d.getButton(AlertDialog.BUTTON_POSITIVE);
+                if (pos != null) pos.setTextColor(Ui.ACCENT);
+                android.widget.Button neg = d.getButton(AlertDialog.BUTTON_NEGATIVE);
+                if (neg != null) neg.setTextColor(Ui.MUTED);
+            } catch (Exception ignored) {}
+        });
         try {
             android.widget.Button pos = d.getButton(AlertDialog.BUTTON_POSITIVE);
             if (pos != null) pos.setTextColor(Ui.ACCENT);
