@@ -29,6 +29,15 @@ public final class Store {
             this.artistBrowseId = nz(artistBrowseId); this.thumbnail = nz(thumbnail);
             this.duration = nz(duration);
         }
+        /** Cover siap render: thumbnail asli, atau turunan dari videoId
+         *  bila data lama/server kosong. Placeholder hanya bila tidak
+         *  ada videoId sama sekali. */
+        public String coverUrl() {
+            if (thumbnail != null && !thumbnail.isEmpty() && !"null".equals(thumbnail))
+                return thumbnail;
+            return videoId == null || videoId.isEmpty() ? ""
+                    : "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
+        }
         public JSONObject toJson() {
             JSONObject o = new JSONObject();
             try {
@@ -46,22 +55,23 @@ public final class Store {
         /** Dari item katalog Core atau baris PostgREST (nama kolom toleran). */
         public static Song fromRow(JSONObject o) {
             Song s = new Song();
-            s.videoId = first(o, "videoId", "video_id");
-            s.title = o.optString("title");
-            s.artist = o.optString("artist");
-            if (s.artist.isEmpty()) s.artist = o.optString("subtitle");
-            s.artistBrowseId = first(o, "artistBrowseId", "artist_browse_id");
+            s.videoId = clean(first(o, "videoId", "video_id"));
+            s.title = clean(o.optString("title"));
+            s.artist = clean(o.optString("artist"));
+            if (s.artist.isEmpty()) s.artist = clean(o.optString("subtitle"));
+            s.artistBrowseId = clean(first(o, "artistBrowseId", "artist_browse_id"));
             JSONArray artists = o.optJSONArray("artists");
             if (artists != null && artists.length() > 0) {
                 JSONObject a = artists.optJSONObject(0);
                 if (a != null) {
-                    if (s.artist.isEmpty()) s.artist = a.optString("name");
-                    if (s.artistBrowseId.isEmpty()) s.artistBrowseId = a.optString("browseId");
+                    if (s.artist.isEmpty()) s.artist = clean(a.optString("name"));
+                    if (s.artistBrowseId.isEmpty()) s.artistBrowseId = clean(a.optString("browseId"));
                 }
             }
-            s.thumbnail = o.optString("thumbnail");
+            s.thumbnail = clean(o.optString("thumbnail"));
+            if (s.thumbnail.isEmpty()) s.thumbnail = s.coverUrl();
             Object d = o.opt("duration");
-            s.duration = d == null ? "" : String.valueOf(d);
+            s.duration = d == null || JSONObject.NULL.equals(d) ? "" : String.valueOf(d);
             return s;
         }
     }
@@ -103,9 +113,13 @@ public final class Store {
         }
         public static SavedItem fromJson(JSONObject o) {
             SavedItem s = new SavedItem();
-            s.browseId = o.optString("browseId"); s.type = o.optString("type");
-            s.title = o.optString("title"); s.subtitle = o.optString("subtitle");
-            s.thumbnail = o.optString("thumbnail"); s.params = o.optString("params");
+            // Server: browse_id + kind. Cache lokal: browseId + type.
+            s.browseId = clean(first(o, "browseId", "browse_id"));
+            s.type = clean(first(o, "type", "kind"));
+            s.title = clean(o.optString("title"));
+            s.subtitle = clean(o.optString("subtitle"));
+            s.thumbnail = clean(o.optString("thumbnail"));
+            s.params = clean(o.optString("params"));
             return s;
         }
     }
@@ -142,6 +156,8 @@ public final class Store {
     }
 
     static String nz(String s) { return s == null ? "" : s; }
+    /** org.json mengembalikan string "null" untuk JSON null; samakan kosong. */
+    static String clean(String s) { return s == null || "null".equals(s) ? "" : s; }
     static String first(JSONObject o, String a, String b) {
         String v = o.optString(a);
         return v.isEmpty() ? o.optString(b) : v;
@@ -263,7 +279,9 @@ public final class Store {
             JSONArray arr = new JSONArray(json);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
-                if (o != null) out.add(Song.fromJson(o));
+                if (o == null) continue;
+                Song s = Song.fromJson(o);
+                if (!s.videoId.isEmpty()) out.add(s);
             }
         } catch (Exception ignored) {}
         return out;
@@ -275,7 +293,9 @@ public final class Store {
             JSONArray arr = new JSONArray(json);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
-                if (o != null) out.add(SavedItem.fromJson(o));
+                if (o == null) continue;
+                SavedItem s = SavedItem.fromJson(o);
+                if (!s.browseId.isEmpty()) out.add(s);
             }
         } catch (Exception ignored) {}
         return out;
@@ -503,8 +523,12 @@ public final class Store {
         Object body = data.opt("body");
         if (body instanceof JSONArray) return (JSONArray) body;
         if (body instanceof JSONObject) {
-            JSONArray arr = ((JSONObject) body).optJSONArray("data");
+            JSONObject obj = (JSONObject) body;
+            JSONArray arr = obj.optJSONArray("data");
             if (arr != null) return arr;
+            // Body error PostgREST {code,message,...} BUKAN satu baris data.
+            // Dulu dibungkus jadi baris -> lagu kosong di rak personal.
+            if (obj.has("code") && obj.has("message")) return new JSONArray();
             JSONArray one = new JSONArray(); one.put(body); return one;
         }
         if (body instanceof String && !((String) body).isEmpty()) {
@@ -705,19 +729,23 @@ public final class Store {
     private void restGet(String path, Core.Callback cb) { restAsync("GET", path, null, null, cb); }
 
     private void loadFavorites(final String uid, final SyncCallback cb) {
-        restGet("favorites?user_id=eq." + uid + "&select=*&order=created_at.desc&limit=1000",
+        restGet("favorites?user_id=eq." + uid + "&select=*&order=added_at.desc&limit=1000",
                 new Core.Callback() {
                     @Override public void onOk(JSONObject data) {
                         List<Song> list = new ArrayList<Song>();
                         JSONArray rows = rowsOf(data);
                         for (int i = 0; i < rows.length(); i++) {
                             JSONObject o = rows.optJSONObject(i);
-                            if (o != null) list.add(Song.fromRow(o));
+                            if (o == null) continue;
+                            Song s = Song.fromRow(o);
+                            if (!s.videoId.isEmpty()) list.add(s);
                         }
                         favorites = list;
                         loadPlaylists(uid, cb);
                     }
-                    @Override public void onError(String err) { cb.onDone(false); }
+                    // Satu tabel gagal tidak boleh membatalkan tabel lain;
+                    // cache lokal favorit dipertahankan.
+                    @Override public void onError(String err) { loadPlaylists(uid, cb); }
                 });
     }
     private void loadPlaylists(final String uid, final SyncCallback cb) {
@@ -749,7 +777,8 @@ public final class Store {
                             JSONObject o = rows.optJSONObject(i);
                             if (o == null) continue;
                             Playlist p = findPlaylist(o.optString("playlist_id"));
-                            if (p != null) p.tracks.add(Song.fromRow(o));
+                            Song s = Song.fromRow(o);
+                            if (p != null && !s.videoId.isEmpty()) p.tracks.add(s);
                         }
                         loadSaved(uid, cb);
                     }
@@ -757,7 +786,7 @@ public final class Store {
                 });
     }
     private void loadSaved(final String uid, final SyncCallback cb) {
-        restGet("saved_items?user_id=eq." + uid + "&select=*&order=created_at.desc&limit=1000",
+        restGet("saved_items?user_id=eq." + uid + "&select=*&order=added_at.desc&limit=1000",
                 new Core.Callback() {
                     @Override public void onOk(JSONObject data) {
                         List<SavedItem> list = new ArrayList<SavedItem>();
@@ -765,12 +794,8 @@ public final class Store {
                         for (int i = 0; i < rows.length(); i++) {
                             JSONObject o = rows.optJSONObject(i);
                             if (o == null) continue;
-                            SavedItem it = new SavedItem();
-                            it.browseId = first(o, "browse_id", "browseId");
-                            it.type = o.optString("type"); it.title = o.optString("title");
-                            it.subtitle = o.optString("subtitle");
-                            it.thumbnail = o.optString("thumbnail"); it.params = o.optString("params");
-                            list.add(it);
+                            SavedItem it = SavedItem.fromJson(o);
+                            if (!it.browseId.isEmpty()) list.add(it);
                         }
                         saved = list;
                         loadHistory(uid, cb);
@@ -779,7 +804,7 @@ public final class Store {
                 });
     }
     private void loadHistory(final String uid, final SyncCallback cb) {
-        restGet("history?user_id=eq." + uid + "&select=*&order=created_at.desc&limit=100",
+        restGet("history?user_id=eq." + uid + "&select=*&order=played_at.desc&limit=100",
                 new Core.Callback() {
                     @Override public void onOk(JSONObject data) {
                         List<Song> list = new ArrayList<Song>();
@@ -788,6 +813,7 @@ public final class Store {
                             JSONObject o = rows.optJSONObject(i);
                             if (o == null) continue;
                             Song s = Song.fromRow(o);
+                            if (s.videoId.isEmpty()) continue;
                             boolean dup = false;
                             for (Song e : list) if (e.videoId.equals(s.videoId)) { dup = true; break; }
                             if (!dup) list.add(s);

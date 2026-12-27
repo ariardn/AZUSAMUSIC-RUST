@@ -324,13 +324,32 @@ pub fn rest(payload: &Value) -> Result<Value, String> {
         body,
         &extra,
     )?;
+    rest_response(resp.status, &resp.body)
+}
+
+/// Respons PostgREST -> hasil core. Status non-2xx adalah ERROR, bukan
+/// data: dulu body error {code,message} dikembalikan sebagai Ok lalu
+/// dibaca Java sebagai satu baris lagu kosong (rak personal kosong).
+fn rest_response(status: u16, body: &str) -> Result<Value, String> {
+    if !(200..300).contains(&status) {
+        let msg = serde_json::from_str::<Value>(body)
+            .ok()
+            .and_then(|j| {
+                ["message", "msg", "error_description", "error"]
+                    .iter()
+                    .find_map(|k| j.get(k).and_then(|v| v.as_str()).map(str::to_string))
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("permintaan gagal ({status})"));
+        return Err(friendly_error(&msg));
+    }
     // Body bisa kosong (204) atau JSON; kembalikan apa adanya.
-    let parsed: Value = if resp.body.trim().is_empty() {
+    let parsed: Value = if body.trim().is_empty() {
         Value::Null
     } else {
-        serde_json::from_str(&resp.body).unwrap_or_else(|_| json!(resp.body))
+        serde_json::from_str(body).unwrap_or_else(|_| json!(body))
     };
-    Ok(json!({ "status": resp.status, "body": parsed }))
+    Ok(json!({ "status": status, "body": parsed }))
 }
 
 #[cfg(test)]
@@ -356,6 +375,20 @@ mod tests {
             friendly_error("User already registered"),
             "Email itu sudah terdaftar. Langsung masuk saja."
         );
+    }
+
+    #[test]
+    fn rest_error_status_is_error_not_data() {
+        // Bentuk error PostgREST kolom tidak ada (penyebab rak kosong).
+        let err = rest_response(
+            400,
+            r#"{"code":"42703","details":null,"hint":null,"message":"column favorites.created_at does not exist"}"#,
+        );
+        assert!(err.is_err());
+        let ok = rest_response(200, r#"[{"video_id":"abc","title":"Lagu"}]"#).unwrap();
+        assert_eq!(ok["body"][0]["video_id"], "abc");
+        let empty = rest_response(204, "").unwrap();
+        assert!(empty["body"].is_null());
     }
 
     #[test]

@@ -18,6 +18,7 @@ import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
@@ -132,6 +133,17 @@ public class MainActivity extends Activity {
         player.warmStream();
         root = new FrameLayout(this);
         root.setBackgroundColor(Ui.BG);
+        // targetSdk 35 memaksa edge-to-edge: tanpa insets, sapaan/judul
+        // halaman tertutup status bar dan nav bawah tertutup gesture bar.
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                v.setPadding(insets.getSystemWindowInsetLeft(),
+                        insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight(),
+                        insets.getSystemWindowInsetBottom());
+                return insets;
+            }
+        });
         setContentView(root);
         styleWindow();
         showSplash();
@@ -880,16 +892,25 @@ public class MainActivity extends Activity {
         // .card web: tanpa latar (hover saja), radius-lg, padding mobile 10
         card.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
         boolean artist = "artist".equals(item.optString("type"));
-        Ui.Cover cover = Ui.cover(this, item.optString("thumbnail"), 136, artist);
+        String thumb = item.optString("thumbnail");
+        if ((thumb.isEmpty() || "null".equals(thumb))
+                && !item.optString("videoId").isEmpty())
+            thumb = "https://i.ytimg.com/vi/" + item.optString("videoId")
+                    + "/hqdefault.jpg";
+        Ui.Cover cover = Ui.cover(this, thumb, 136, artist);
         cover.setRadiusDp(8);
         cover.setElevation(Ui.dp(this, 8)); // .card .art shadow --shadow
         card.addView(cover, Ui.lp(Ui.dp(this, 136), Ui.dp(this, 136)));
-        TextView title = Ui.ellipsize(Ui.text(this, item.optString("title"), 15, Ui.TEXT, true), 1);
+        String titleText = item.optString("title");
+        if (titleText.isEmpty() || "null".equals(titleText))
+            titleText = I18n.t("untitled");
+        TextView title = Ui.ellipsize(Ui.text(this, titleText, 15, Ui.TEXT, true), 1);
         title.setLineSpacing(0, 1.3f);
         card.addView(title, Ui.lpM(Ui.dp(this, 136), ViewGroup.LayoutParams.WRAP_CONTENT,
                 0, Ui.dp(this, 12), 0, 0));
         String sub = item.optString("subtitle");
-        if (sub.isEmpty()) sub = songOf(item).artist;
+        if (sub.isEmpty() || "null".equals(sub)) sub = songOf(item).artist;
+        if (sub.isEmpty()) sub = I18n.t("unknown_artist");
         TextView subView = Ui.ellipsize(Ui.text(this, sub, 13, Ui.MUTED, false), 2);
         subView.setLineSpacing(0, 1.4f);
         card.addView(subView, Ui.lpM(Ui.dp(this, 136), ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -906,7 +927,7 @@ public class MainActivity extends Activity {
         try {
             item.put("type", "song"); item.put("videoId", song.videoId);
             item.put("title", song.title); item.put("subtitle", song.artist);
-            item.put("thumbnail", song.thumbnail);
+            item.put("thumbnail", song.coverUrl());
         } catch (Exception ignored) {}
         return itemCard(item);
     }
@@ -934,16 +955,18 @@ public class MainActivity extends Activity {
             num.setGravity(Gravity.CENTER);
             row.addView(num, Ui.lp(Ui.dp(this, 22), ViewGroup.LayoutParams.WRAP_CONTENT));
         }
-        Ui.Cover cover = Ui.cover(this, song.thumbnail, 40, false);
+        Ui.Cover cover = Ui.cover(this, song.coverUrl(), 40, false);
         cover.setRadiusDp(4);
         LinearLayout.LayoutParams covP = Ui.lp(Ui.dp(this, 40), Ui.dp(this, 40));
         if (number > 0) covP.leftMargin = Ui.dp(this, 10);
         row.addView(cover, covP);
         LinearLayout texts = Ui.col(this);
-        texts.addView(Ui.ellipsize(Ui.textW(this, song.title, 14,
+        texts.addView(Ui.ellipsize(Ui.textW(this,
+                song.title.isEmpty() ? I18n.t("untitled") : song.title, 14,
                 active ? Ui.ACCENT : Ui.TEXT, 500), 1));
-        TextView subT = Ui.ellipsize(Ui.text(this,
-                subtitle == null ? song.artist : subtitle, 13, Ui.MUTED, false), 1);
+        String subText = subtitle == null ? song.artist : subtitle;
+        if (subText.isEmpty()) subText = I18n.t("unknown_artist");
+        TextView subT = Ui.ellipsize(Ui.text(this, subText, 13, Ui.MUTED, false), 1);
         texts.addView(subT, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 3), 0, 0));
         LinearLayout.LayoutParams tp = Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1231,7 +1254,7 @@ public class MainActivity extends Activity {
         LinearLayout card = Ui.col(this);
         // .card web: tanpa latar (hover saja), radius-lg, padding mobile 10
         card.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
-        String thumb = p.tracks.isEmpty() ? "" : p.tracks.get(0).thumbnail;
+        String thumb = p.tracks.isEmpty() ? "" : p.tracks.get(0).coverUrl();
         Ui.Cover cover = Ui.cover(this, thumb, 136, false);
         cover.setRadiusDp(8);
         cover.setElevation(Ui.dp(this, 8)); // .card .art shadow --shadow
@@ -1906,7 +1929,7 @@ public class MainActivity extends Activity {
         LinearLayout col = Ui.col(this);
         ScrollView scroll = pageScroll(col, liked ? "library" : (playlist == null ? title : playlist.id));
         col.addView(backBar(title));
-        String thumb = tracks.isEmpty() ? "" : tracks.get(0).thumbnail;
+        String thumb = tracks.isEmpty() ? "" : tracks.get(0).coverUrl();
         LinearLayout header = Ui.col(this);
         if (liked) {
             // Web: .detail-head gradient tint + .detail-ph.liked
@@ -2107,7 +2130,7 @@ public class MainActivity extends Activity {
         for (final Store.Playlist p : store.playlists) {
             LinearLayout row = Ui.row(this);
             row.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 2), Ui.dp(this, 8));
-            String thumb = p.tracks.isEmpty() ? "" : p.tracks.get(0).thumbnail;
+            String thumb = p.tracks.isEmpty() ? "" : p.tracks.get(0).coverUrl();
             Ui.Cover cover = Ui.cover(this, thumb, 48, false);
             cover.setRadiusDp(4);
             row.addView(cover, Ui.lp(Ui.dp(this, 48), Ui.dp(this, 48)));
@@ -2692,7 +2715,7 @@ public class MainActivity extends Activity {
             LinearLayout row = Ui.row(this);
             row.setBackground(Ui.round(Ui.ELEVATED, Ui.RADIUS, this)); // .pl-pick
             row.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10));
-            String thumb = p.tracks.isEmpty() ? "" : p.tracks.get(0).thumbnail;
+            String thumb = p.tracks.isEmpty() ? "" : p.tracks.get(0).coverUrl();
             if (thumb.isEmpty()) {
                 // .pl-pick-ph: 135deg #450af5, var(--accent) 70%
                 FrameLayout ph = new FrameLayout(this);

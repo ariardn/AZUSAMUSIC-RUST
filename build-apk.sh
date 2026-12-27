@@ -13,7 +13,7 @@ BT="$SDK/build-tools/35.0.0"
 ANDROID_JAR="$SDK/platforms/android-35/android.jar"
 BUILD="build-apk"
 SO="target/aarch64-linux-android/release/libazusa_core.so"
-APK_OUT="dist/azusa-music-rust-v1.0.6.apk"
+APK_OUT="dist/azusa-music-rust-v1.0.7.apk"
 JNI_SYMBOL="Java_id_web_ariardn_azusamusic_Core_nativeCall"
 
 for tool in "$BT/aapt2" "$BT/d8" "$BT/zipalign" "$BT/apksigner" "$ANDROID_JAR"; do
@@ -53,8 +53,8 @@ cp android/font/OFL.txt "$BUILD/assets/font/OFL.txt"
     -A "$BUILD/assets" \
     --min-sdk-version 24 \
     --target-sdk-version 35 \
-    --version-code 6 \
-    --version-name 1.0.6 \
+    --version-code 8 \
+    --version-name 1.0.7 \
     --java "$BUILD/gen" \
     "$BUILD/compiled/res.zip"
 
@@ -118,7 +118,7 @@ fi
 echo "==> [8/8] verifikasi"
 BADGING="$("$BT/aapt2" dump badging "$APK_OUT")"
 echo "$BADGING" | grep -E "^(package|minSdkVersion|targetSdkVersion|launchable-activity|native-code):" || true
-echo "$BADGING" | grep -q "^package: name='id.web.ariardn.azusamusic' versionCode='7' versionName='1.0.6'" \
+echo "$BADGING" | grep -q "^package: name='id.web.ariardn.azusamusic' versionCode='8' versionName='1.0.7'" \
     || { echo "ERROR: package/versi badging tidak sesuai" >&2; exit 1; }
 echo "$BADGING" | grep -q "^launchable-activity: name='id.web.ariardn.azusamusic.MainActivity'" \
     || { echo "ERROR: launchable-activity bukan id.web.ariardn.azusamusic.MainActivity" >&2; exit 1; }

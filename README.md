@@ -40,7 +40,7 @@ build-tools 35.0.0, NDK 27, JDK 17. Path SDK/NDK di `build-apk.sh` dan
 
 ```bash
 cargo test
-./build-apk.sh   # hasil: dist/azusa-music-rust-v1.0.6.apk
+./build-apk.sh   # hasil: dist/azusa-music-rust-v1.0.7.apk
 ```
 
 Package `id.web.ariardn.azusamusic`, minSdk 24, targetSdk 35, arm64-v8a.
@@ -84,6 +84,19 @@ di-probe (Range awal+ekor paralel) sebelum diserahkan ke MediaPlayer
 atau masuk cache — jaminan jalur v1.0.2 yang terbukti bunyi. Cache URL
 ter-probe + prefetch lagu berikutnya tetap dipertahankan; URL yang
 ditolak player dibuang dari cache dan retry mencoba client lain dulu.
+
+Catatan v1.0.7 (2026-12-27): rak personal Beranda (Baru diputar, Lagu
+disukai, Tersimpan) tampil kosong/placeholder dan sapaan tertutup status
+bar. Penyebab: query sinkron mengurutkan favorites/saved_items/history
+dengan kolom created_at yang tidak ada di skema (added_at/played_at),
+core REST menelan status error PostgREST sebagai data, dan body error
+{code,message} dibaca Java sebagai satu baris lagu kosong lalu tersimpan
+ke cache lokal. Perbaikan: kolom urutan sesuai skema, status non-2xx =
+error di core, body error bukan baris data, baris tanpa videoId/browseId
+disaring (termasuk cache lokal lama yang teracuni), saved_items membaca
+kind, cover kosong diturunkan dari videoId (i.ytimg), judul/artis kosong
+ada fallback label, dan window insets diterapkan (targetSdk 35
+edge-to-edge) supaya sapaan tidak tertutup status bar.
 
 Catatan v1.0.6 (2026-12-27): play bunyi lagi tapi lama banget dan harus
 dipencet berkali-kali. Penyebab di kode: tap berulang memulai resolve
