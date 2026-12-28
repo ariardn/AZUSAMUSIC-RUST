@@ -2578,7 +2578,7 @@ pub fn download_start(payload: &Value) -> Result<Value, String> {
     let target = http::enc(&format!("https://www.youtube.com/watch?v={video_id}"));
     let mut last_err = String::new();
     let mut resp = None;
-    for attempt in 0..3 {
+    for attempt in 0..2 {
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_millis(700 * attempt));
         }
@@ -2589,7 +2589,7 @@ pub fn download_start(payload: &Value) -> Result<Value, String> {
                 ("Referer", "https://loader.to/"),
                 ("Accept-Encoding", "identity"),
             ],
-            20,
+            8,
         ) {
             Ok(r) => {
                 resp = Some(r);

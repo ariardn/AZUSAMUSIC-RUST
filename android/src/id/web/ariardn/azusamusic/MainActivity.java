@@ -4102,54 +4102,152 @@ public class MainActivity extends Activity {
         Core.callAsync("downloadStart", payload, new Core.Callback() {
             @Override public void onOk(JSONObject data) {
                 String progressUrl = data.optString("progressUrl");
-                if (progressUrl.isEmpty()) { toast(I18n.t("error")); return; }
-                pollDownload(song, progressUrl, 0);
+                if (progressUrl.isEmpty()) {
+                    fallbackDownload(song, "converter tidak memberi progress URL");
+                    return;
+                }
+                pollDownload(song, progressUrl, 0, 0);
             }
-            @Override public void onError(String err) { toast(err); }
+            // Converter gagal di tahap mana pun (termasuk timeout di HP)
+            // TIDAK boleh mematikan unduhan: jatuh ke fallback stream.
+            @Override public void onError(String err) { fallbackDownload(song, err); }
         });
     }
 
-    private void pollDownload(final Store.Song song, final String progressUrl, final int attempt) {
-        if (attempt > 96) { toast(I18n.t("error")); return; }
+    private void pollDownload(final Store.Song song, final String progressUrl,
+                              final int attempt, final int errors) {
+        // ~100 detik polling cukup; lewat itu converter dianggap macet.
+        if (attempt > 40) {
+            fallbackDownload(song, "converter timeout menunggu konversi");
+            return;
+        }
         JSONObject payload = new JSONObject();
         try { payload.put("progressUrl", progressUrl); } catch (Exception ignored) {}
         Core.callAsync("downloadProgress", payload, new Core.Callback() {
             @Override public void onOk(JSONObject data) {
-                if (data.optBoolean("failed")) { toast(I18n.t("error")); return; }
+                if (data.optBoolean("failed")) {
+                    fallbackDownload(song, "converter gagal: "
+                            + data.optString("text"));
+                    return;
+                }
                 if (data.optBoolean("done")) {
                     String url = data.optString("url");
-                    if (url.isEmpty()) { toast(I18n.t("error")); return; }
-                    enqueueDownload(song, url);
+                    if (url.isEmpty()) {
+                        fallbackDownload(song, "converter selesai tanpa URL");
+                        return;
+                    }
+                    enqueueDownload(song, url, "mp3", null);
                     return;
                 }
                 if (attempt % 4 == 0) {
-                    String text = data.optString("text");
                     int progress = data.optInt("progress", -1);
-                    toast(I18n.t("downloading") + (progress >= 0 ? " " + progress + "%"
-                            : text.isEmpty() ? "" : " " + text));
+                    toast(I18n.t("downloading") + (progress >= 0
+                            ? " " + Math.min(100, progress / 10) + "%" : ""));
                 }
-                handler.postDelayed(() -> pollDownload(song, progressUrl, attempt + 1), 2500);
+                handler.postDelayed(
+                        () -> pollDownload(song, progressUrl, attempt + 1, 0),
+                        2500);
             }
             @Override public void onError(String err) {
-                handler.postDelayed(() -> pollDownload(song, progressUrl, attempt + 1), 2500);
+                if (errors >= 7) { fallbackDownload(song, err); return; }
+                handler.postDelayed(
+                        () -> pollDownload(song, progressUrl, attempt + 1,
+                                errors + 1),
+                        2500);
             }
         });
     }
 
-    private void enqueueDownload(Store.Song song, String url) {
+    /** Fallback: unduh audio stream langsung lewat jalur resolve yang
+     *  sama dengan pemutaran (PO token + fallback proxy di core), jadi
+     *  unduhan tidak bergantung pada converter loader.to. */
+    private void fallbackDownload(final Store.Song song,
+                                  final String converterError) {
+        toast(I18n.t("downloading"));
+        final JSONObject payload = new JSONObject();
         try {
-            String name = (song.artist.isEmpty() ? "" : song.artist + " - ") + song.title + ".mp3";
+            payload.put("videoId", song.videoId);
+            payload.put("hq", true);
+            String token = store.accessToken();
+            if (!token.isEmpty()) payload.put("accessToken", token);
+            String raw = getSharedPreferences("azusa", Context.MODE_PRIVATE)
+                    .getString("visitor", "");
+            if (raw != null && !raw.isEmpty()) {
+                payload.put("visitor", new JSONObject(raw));
+            }
+        } catch (Exception ignored) {}
+        PoTokenManager.get(this).request(song.videoId,
+                new PoTokenManager.Callback() {
+            @Override public void onResult(JSONObject pot, String error) {
+                try {
+                    if (pot != null) {
+                        payload.put("poTokenPlayer", pot.optString("player"));
+                        payload.put("poTokenStream", pot.optString("stream"));
+                        payload.put("poVisitorData",
+                                pot.optString("visitorData"));
+                    } else if (error != null && !error.isEmpty()) {
+                        payload.put("poError", error);
+                    }
+                } catch (Exception ignored) {}
+                Core.callAsync("stream", payload, new Core.Callback() {
+                    @Override public void onOk(JSONObject data) {
+                        String url = data.optString("url");
+                        if (url.isEmpty()) {
+                            toast("Unduh gagal: " + converterError
+                                    + " | fallback stream kosong");
+                            return;
+                        }
+                        String mime = data.optString("mimeType");
+                        String ext = mime.contains("webm") ? "webm" : "m4a";
+                        enqueueDownload(song, url, ext,
+                                data.optJSONObject("headers"));
+                    }
+                    @Override public void onError(String err) {
+                        toast("Unduh gagal: " + converterError
+                                + " | fallback: " + err);
+                    }
+                });
+            }
+        });
+    }
+
+    private void enqueueDownload(Store.Song song, String url, String ext,
+                                 JSONObject headers) {
+        try {
+            String name = (song.artist.isEmpty() ? "" : song.artist + " - ")
+                    + song.title + "." + ext;
             name = name.replaceAll("[\\\\/:*?\"<>|]", "_");
-            DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
+            DownloadManager.Request request =
+                    new DownloadManager.Request(Uri.parse(url));
             request.setTitle(name);
+            if (headers != null) {
+                java.util.Iterator<String> keys = headers.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    String value = headers.optString(key, "");
+                    if (!value.isEmpty()) request.addRequestHeader(key, value);
+                }
+            }
             request.setNotificationVisibility(
                     DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
-            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-            if (dm != null) dm.enqueue(request);
+            // Subfolder yang sama dengan yang di-scan tab Unduhan.
+            request.setDestinationInExternalPublicDir(
+                    Environment.DIRECTORY_DOWNLOADS, "Azusa Music/" + name);
+            DownloadManager dm =
+                    (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            long id = dm != null ? dm.enqueue(request) : -1;
+            Store.Downloaded d = new Store.Downloaded();
+            d.title = song.title;
+            d.artist = song.artist;
+            d.videoId = song.videoId;
+            d.thumbnail = song.thumbnail;
+            d.fileName = name;
+            d.downloadId = id;
+            d.addedAt = System.currentTimeMillis();
+            store.addDownloaded(d);
             toast(I18n.t("download_done"));
         } catch (Exception e) {
-            toast(I18n.t("error"));
+            toast("Unduh gagal di tahap menyimpan file: " + e.getMessage());
         }
     }
 
