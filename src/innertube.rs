@@ -703,26 +703,26 @@ struct StreamClient {
     name: &'static str,
     client: Value,
     ua: &'static str,
-    /// Some("101") untuk VISIONOS 1.02 (header X-YouTube-Client-Name).
+    /// Header X-YouTube-Client-Name untuk endpoint www.
     client_id: Option<&'static str>,
     /// Resep NewPipe: endpoint youtubei.googleapis.com + visitor_id.
     new_pipe: bool,
 }
 
 fn stream_clients() -> Vec<StreamClient> {
+    // Ladder resolve (diuji live dari VM 2026-12-28, lagu Bilang I
+    // Love You): hanya VISIONOS yang memberi URL langsung TANPA cap
+    // PO token (probe 3 MiB = 206). IOS_20.10.4 / ANDROID_20.10.38 /
+    // ANDROID_VR memberi URL langsung tetapi kena cap PO token
+    // (probe 3 MiB = 403) — tetap berguna sebagai cadangan darurat:
+    // lagu bunyi, dan player-error retry resolve lagi. Client yang
+    // lebih baru (ANDROID_21/IOS_21/MWEB) hanya SABR tanpa URL
+    // langsung, TV/WEB_EMBEDDED ditolak, jadi tidak dimasukkan.
+    // Di HP Ari ketiga client lama gagal bersamaan (2026-12-28):
+    // flag bot per IP/visitorData mengenai semua client anonim,
+    // jadi diversifikasi client + visitorData segar ronde kedua
+    // adalah pertahanan utamanya, bukan satu resep tunggal.
     vec![
-        StreamClient {
-            name: "VISIONOS_1.04",
-            client: json!({
-                "clientName": "VISIONOS", "clientVersion": "1.04",
-                "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
-                "osName": "visionOS", "osVersion": "26.6.0.23O770",
-                "hl": "en", "gl": "US"
-            }),
-            ua: "com.google.visionos.youtube/1.04 (RealityDevice17,1; visionOS 26.6.0.23O770)",
-            client_id: None,
-            new_pipe: true,
-        },
         StreamClient {
             name: "VISIONOS_1.02",
             client: json!({
@@ -736,6 +736,42 @@ fn stream_clients() -> Vec<StreamClient> {
             new_pipe: false,
         },
         StreamClient {
+            name: "VISIONOS_1.04",
+            client: json!({
+                "clientName": "VISIONOS", "clientVersion": "1.04",
+                "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
+                "osName": "visionOS", "osVersion": "26.6.0.23O770",
+                "hl": "en", "gl": "US"
+            }),
+            ua: "com.google.visionos.youtube/1.04 (RealityDevice17,1; visionOS 26.6.0.23O770)",
+            client_id: None,
+            new_pipe: true,
+        },
+        StreamClient {
+            name: "IOS_20.10.4",
+            client: json!({
+                "clientName": "IOS", "clientVersion": "20.10.4",
+                "deviceMake": "Apple", "deviceModel": "iPhone16,2",
+                "osName": "iOS", "osVersion": "18.3.2.22D82",
+                "hl": "en", "gl": "US"
+            }),
+            ua: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)",
+            client_id: Some("5"),
+            new_pipe: false,
+        },
+        StreamClient {
+            name: "ANDROID_20.10.38",
+            client: json!({
+                "clientName": "ANDROID", "clientVersion": "20.10.38",
+                "deviceMake": "Google", "deviceModel": "Pixel 8",
+                "osName": "Android", "osVersion": "14",
+                "androidSdkVersion": 34, "hl": "en", "gl": "US"
+            }),
+            ua: "com.google.android.youtube/20.10.38 (Linux; U; Android 14; Pixel 8 Build/AP1A.240405.002) gzip",
+            client_id: Some("3"),
+            new_pipe: false,
+        },
+        StreamClient {
             name: "ANDROID_VR_1.65.10",
             client: json!({
                 "clientName": "ANDROID_VR", "clientVersion": "1.65.10",
@@ -744,7 +780,7 @@ fn stream_clients() -> Vec<StreamClient> {
                 "androidSdkVersion": 32, "hl": "en", "gl": "US"
             }),
             ua: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-            client_id: None,
+            client_id: Some("28"),
             new_pipe: false,
         },
     ]
@@ -878,6 +914,24 @@ fn visitor_snapshot() -> Value {
 /// Panaskan visitorData (dua sumber) + signatureTimestamp paralel di
 /// background saat aplikasi dibuka, supaya tap pertama tidak membayar
 /// request itu. Mengembalikan snapshot untuk dipersistensikan Java.
+fn guide_visitor_data() -> Option<String> {
+    guide_visitor_data_fresh(false)
+}
+
+fn newpipe_visitor_data(def: &StreamClient) -> Option<String> {
+    newpipe_visitor_data_fresh(def, false)
+}
+
+/// Satu visitorData untuk semua client dalam satu ronde: resep
+/// visitor_id (terbukti diterima VISIONOS/IOS/ANDROID) dulu, guide
+/// WEB_REMIX sebagai cadangan.
+fn round_visitor_data(fresh: bool) -> Option<String> {
+    let clients = stream_clients();
+    let def = clients.iter().find(|c| c.new_pipe)?;
+    newpipe_visitor_data_fresh(def, fresh)
+        .or_else(|| guide_visitor_data_fresh(fresh))
+}
+
 pub fn stream_warm(payload: &Value) -> Result<Value, String> {
     seed_visitor(payload);
     let clients = stream_clients();
@@ -924,14 +978,20 @@ fn token_cancelled(token: Option<&str>) -> bool {
     }
 }
 
-/// visitorData dari guide WEB_REMIX, cache 60 menit.
-fn guide_visitor_data() -> Option<String> {
-    if let Some(v) = cache_get(&GUIDE_VISITOR) {
-        return Some(v);
+/// visitorData dari guide WEB_REMIX, cache 60 menit. fresh=true
+/// melewati cache (ronde kedua sesudah semua client gagal: visitorData
+/// lama mungkin sudah ditandai server).
+fn guide_visitor_data_fresh(fresh: bool) -> Option<String> {
+    if !fresh {
+        if let Some(v) = cache_get(&GUIDE_VISITOR) {
+            return Some(v);
+        }
     }
     let _fetch = GUIDE_FETCH_LOCK.lock().ok()?;
-    if let Some(v) = cache_get(&GUIDE_VISITOR) {
-        return Some(v);
+    if !fresh {
+        if let Some(v) = cache_get(&GUIDE_VISITOR) {
+            return Some(v);
+        }
     }
     let d = yt("guide", json!({}), STREAM_TIMEOUT).ok()?;
     let vd = d
@@ -944,13 +1004,18 @@ fn guide_visitor_data() -> Option<String> {
 }
 
 /// visitorData resep NewPipe: endpoint visitor_id dengan UA visionOS.
-fn newpipe_visitor_data(def: &StreamClient) -> Option<String> {
-    if let Some(v) = cache_get(&NEWPIPE_VISITOR) {
-        return Some(v);
+/// fresh=true melewati cache (lihat guide_visitor_data_fresh).
+fn newpipe_visitor_data_fresh(def: &StreamClient, fresh: bool) -> Option<String> {
+    if !fresh {
+        if let Some(v) = cache_get(&NEWPIPE_VISITOR) {
+            return Some(v);
+        }
     }
     let _fetch = NEWPIPE_FETCH_LOCK.lock().ok()?;
-    if let Some(v) = cache_get(&NEWPIPE_VISITOR) {
-        return Some(v);
+    if !fresh {
+        if let Some(v) = cache_get(&NEWPIPE_VISITOR) {
+            return Some(v);
+        }
     }
     let resp = http::post_json(
         "https://youtubei.googleapis.com/youtubei/v1/visitor_id?prettyPrint=false",
@@ -1104,12 +1169,71 @@ pub fn pick_audio_format(formats: &[Value], hq: bool) -> Option<Value> {
         .map(|f| (*f).clone())
 }
 
+/// Semua kandidat audio urut preferensi: pilihan utama dulu, lalu
+/// audio/mp4 bitrate menurun, lalu format audio lain bitrate menurun.
+/// Probe yang gagal pada satu format (mis. itag 140 ditolak 403)
+/// jatuh ke kandidat berikutnya, bukan menyerah.
+pub fn audio_candidates(formats: &[Value], hq: bool) -> Vec<Value> {
+    let mut audio: Vec<Value> = formats
+        .iter()
+        .filter(|f| {
+            f.get("url").and_then(|u| u.as_str()).is_some()
+                && f.get("mimeType")
+                    .and_then(|m| m.as_str())
+                    .is_some_and(|m| m.starts_with("audio/"))
+        })
+        .cloned()
+        .collect();
+    let bitrate = |f: &Value| f.get("bitrate").and_then(|b| b.as_i64()).unwrap_or(0);
+    let is_mp4 = |f: &Value| {
+        f.get("mimeType")
+            .and_then(|m| m.as_str())
+            .is_some_and(|m| m.starts_with("audio/mp4"))
+    };
+    audio.sort_by(|a, b| {
+        is_mp4(b)
+            .cmp(&is_mp4(a))
+            .then_with(|| bitrate(b).cmp(&bitrate(a)))
+    });
+    if let Some(pick) = pick_audio_format(formats, hq) {
+        if let Some(pos) = audio.iter().position(|f| f == &pick) {
+            let first = audio.remove(pos);
+            audio.insert(0, first);
+        }
+    }
+    audio.dedup_by(|a, b| a.get("url") == b.get("url"));
+    audio
+}
+
+/// PO token dari WebView BotGuard tersembunyi (Java): player token
+/// terikat videoId, stream token terikat visitorData yang sama
+/// dengan yang dipakai di context client. Ditempel ke semua client
+/// ladder; terbukti diterima VISIONOS dari VM 2026-12-28, bukti
+/// menembus flag IP HP hanya bisa di HP Ari.
+#[derive(Clone, Default)]
+struct PoTokens {
+    player: Option<String>,
+    stream: Option<String>,
+    visitor_data: Option<String>,
+}
+
+fn append_pot(url: &str, pot: Option<&str>) -> String {
+    match pot {
+        Some(p) if !p.is_empty() && !url.contains("pot=") => {
+            let sep = if url.contains('?') { '&' } else { '?' };
+            format!("{url}{sep}pot={p}")
+        }
+        _ => url.to_string(),
+    }
+}
+
 fn try_stream_client(
     video_id: &str,
     def: &StreamClient,
     visitor_data: Option<&str>,
     hq: bool,
-) -> Result<Value, String> {
+    po: &PoTokens,
+) -> Result<Vec<Value>, String> {
     let mut client = def.client.clone();
     if let Some(vd) = visitor_data {
         client["visitorData"] = json!(vd);
@@ -1131,7 +1255,8 @@ fn try_stream_client(
                 "videoId": video_id,
                 "cpn": random_token(16),
                 "contentCheckOk": true,
-                "racyCheckOk": true
+                "racyCheckOk": true,
+                "serviceIntegrityDimensions": { "poToken": po.player.clone().unwrap_or_default() }
             }),
         )
     } else {
@@ -1164,7 +1289,8 @@ fn try_stream_client(
                     "contentPlaybackContext": { "signatureTimestamp": signature_timestamp() }
                 },
                 "contentCheckOk": true,
-                "racyCheckOk": true
+                "racyCheckOk": true,
+                "serviceIntegrityDimensions": { "poToken": po.player.clone().unwrap_or_default() }
             }),
         )
     };
@@ -1173,13 +1299,13 @@ fn try_stream_client(
         .map(|(k, v)| (*k, v.as_str()))
         .collect();
     let resp = http::post_json(&url, &header_refs, &body, STREAM_TIMEOUT)
-        .map_err(|_| "permintaan player gagal".to_string())?;
+        .map_err(|e| format!("{}:player {e}", def.name))?;
     if !resp.ok() {
-        return Err(format!("permintaan player gagal ({})", resp.status));
+        return Err(format!("{}:http{}", def.name, resp.status));
     }
     let d = resp
         .json()
-        .map_err(|_| "player mengembalikan respons tidak valid".to_string())?;
+        .map_err(|_| format!("{}:respons tidak valid", def.name))?;
     let status = d
         .get("playabilityStatus")
         .and_then(|p| p.get("status"))
@@ -1191,12 +1317,11 @@ fn try_stream_client(
         .and_then(|f| f.as_array())
         .cloned()
         .unwrap_or_default();
-    let pick = pick_audio_format(&formats, hq);
-    if status != "OK" || pick.is_none() {
-        let shown = if status.is_empty() { "no formats" } else { status };
-        return Err(format!("tidak bisa diputar via stream ({shown})"));
+    let candidates = audio_candidates(&formats, hq);
+    if status != "OK" || candidates.is_empty() {
+        let shown = if status.is_empty() { "no-formats" } else { status };
+        return Err(format!("{}:{shown}", def.name));
     }
-    let pick = pick.unwrap();
     let duration = d
         .get("videoDetails")
         .and_then(|v| v.get("lengthSeconds"))
@@ -1204,16 +1329,24 @@ fn try_stream_client(
             l.as_i64()
                 .or_else(|| l.as_str().and_then(|s| s.parse().ok()))
         });
-    Ok(json!({
-        "url": pick.get("url").cloned().unwrap_or(Value::Null),
-        "userAgent": def.ua,
-        "mimeType": pick.get("mimeType").cloned().unwrap_or(Value::Null),
-        "itag": pick.get("itag").cloned().unwrap_or(Value::Null),
-        "bitrate": pick.get("bitrate").cloned().unwrap_or(Value::Null),
-        "durationSeconds": duration,
-        "client": def.name,
-        "_contentLength": pick.get("contentLength").cloned().unwrap_or(Value::Null),
-    }))
+    Ok(candidates
+        .iter()
+        .map(|pick| {
+            json!({
+                "url": append_pot(
+                    pick.get("url").and_then(|u| u.as_str()).unwrap_or(""),
+                    po.stream.as_deref(),
+                ),
+                "userAgent": def.ua,
+                "mimeType": pick.get("mimeType").cloned().unwrap_or(Value::Null),
+                "itag": pick.get("itag").cloned().unwrap_or(Value::Null),
+                "bitrate": pick.get("bitrate").cloned().unwrap_or(Value::Null),
+                "durationSeconds": duration,
+                "client": def.name,
+                "_contentLength": pick.get("contentLength").cloned().unwrap_or(Value::Null),
+            })
+        })
+        .collect())
 }
 
 /// Probe URL terpilih: Range awal 512 B + Range ekor 512 B bila contentLength
@@ -1224,9 +1357,57 @@ fn try_stream_client(
 /// tanpa probe demi cepat; di VM URL itu lolos GET, tetapi di HP Ari
 /// semua lagu gagal diputar. URL hanya boleh masuk cache / diserahkan
 /// ke MediaPlayer sesudah terbukti benar-benar bisa di-GET.
-fn probe_stream(stream: &Value) -> bool {
+/// Tingkat bukti probe URL stream.
+/// Deep: awal + dalam (3 MiB) lolos — URL tanpa cap PO token.
+/// Shallow: awal lolos, dalam ditolak — URL kena cap PO token
+///   (IOS/ANDROID/ANDROID_VR), lagu bunyi tapi bisa putus di cap;
+///   hanya dipakai bila tidak ada Deep dari client lain.
+/// Unprobed: probe awal gagal transport (timeout/koneksi) — URL
+///   mungkin tetap bisa diputar MediaPlayer (stack berbeda);
+///   usaha terakhir, tidak masuk cache.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum ProbeTier {
+    Unprobed = 0,
+    Shallow = 1,
+    Deep = 2,
+}
+
+/// Klasifikasi hasil probe (murni, diuji unit test).
+fn classify_probe(
+    head: &Result<u16, String>,
+    deep: Option<&Result<u16, String>>,
+) -> Result<ProbeTier, String> {
+    let ok = |r: &Result<u16, String>| matches!(r, Ok(200) | Ok(206));
+    let describe = |r: &Result<u16, String>| match r {
+        Ok(code) => code.to_string(),
+        Err(e) => e.clone(),
+    };
+    if ok(head) {
+        return Ok(match deep {
+            None => ProbeTier::Deep,
+            Some(d) if ok(d) => ProbeTier::Deep,
+            Some(_) => ProbeTier::Shallow,
+        });
+    }
+    match head {
+        // Transport gagal: bukan bukti URL mati.
+        Err(_) => Ok(ProbeTier::Unprobed),
+        Ok(_) => Err(match deep {
+            Some(d) => format!("probe{}/{}", describe(head), describe(d)),
+            None => format!("probe{}", describe(head)),
+        }),
+    }
+}
+
+/// Probe URL terpilih: Range awal 512 B + Range dalam paralel.
+/// Offset dalam 3 MiB (atau 1 MiB untuk file lebih kecil) — BUKAN
+/// ekor file: googlevideo menjawab 403 untuk Range ekor (terbukti
+/// 2026-12-28) dan cap PO token client non-VISIONOS juga muncul
+/// sebagai 403 di 3 MiB padahal awal 206. Keduanya dibedakan oleh
+/// ProbeTier, bukan dinyatakan gagal total seperti sebelumnya.
+fn probe_stream(stream: &Value) -> Result<ProbeTier, String> {
     let Some(url) = stream.get("url").and_then(|u| u.as_str()) else {
-        return false;
+        return Err("URL stream kosong".to_string());
     };
     let ua = stream
         .get("userAgent")
@@ -1236,26 +1417,29 @@ fn probe_stream(stream: &Value) -> bool {
         l.as_i64()
             .or_else(|| l.as_str().and_then(|s| s.parse().ok()))
     });
-    let tail_range = match len {
-        Some(len) if len > 1024 => Some(format!("bytes={}-{}", len - 512, len - 1)),
+    let deep_range = match len {
+        Some(len) if len > 3 * 1024 * 1024 + 512 => {
+            Some("bytes=3145728-3146239".to_string())
+        }
+        Some(len) if len > 1024 * 1024 + 512 => {
+            Some("bytes=1048576-1049087".to_string())
+        }
         _ => None,
     };
-    let head_ok = |url: &str, ua: &str| {
-        matches!(http::probe_range(url, ua, "bytes=0-511"), Ok(200) | Ok(206))
-    };
-    // Paralel: terukur lebih cepat daripada berurutan di VM (koneksi
-    // tidak bisa dipakai ulang karena body probe tidak dibaca).
-    match tail_range {
-        None => head_ok(url, ua),
+    let (head, deep) = match deep_range {
+        None => (http::probe_range(url, ua, "bytes=0-511"), None),
         Some(range) => std::thread::scope(|scope| {
-            let head = scope.spawn(|| head_ok(url, ua));
-            let tail = scope.spawn(|| {
-                matches!(http::probe_range(url, ua, &range), Ok(200) | Ok(206))
-            });
-            head.join().unwrap_or(false) && tail.join().unwrap_or(false)
+            let head = scope.spawn(|| http::probe_range(url, ua, "bytes=0-511"));
+            let deep = scope.spawn(|| http::probe_range(url, ua, &range));
+            (
+                head.join().unwrap_or_else(|_| Err("probe gagal".into())),
+                Some(deep.join().unwrap_or_else(|_| Err("probe gagal".into()))),
+            )
         }),
-    }
+    };
+    classify_probe(&head, deep.as_ref())
 }
+
 
 // --- cache URL stream ---
 // URL googlevideo berlaku ±6 jam (parameter expire= epoch detik).
@@ -1301,13 +1485,17 @@ fn stream_cache_put(video_id: &str, hq: bool, result: &Value) {
         Some(e) => (e - now_epoch - 300).clamp(60, 5 * 3600),
         None => 30 * 60,
     };
+    stream_cache_put_ttl(video_id, hq, result, ttl_secs as u64);
+}
+
+fn stream_cache_put_ttl(video_id: &str, hq: bool, result: &Value, ttl_secs: u64) {
     if let Ok(mut guard) = STREAM_CACHE.lock() {
         if guard.len() > 64 {
             guard.retain(|_, (_, expiry)| *expiry > Instant::now());
         }
         guard.insert(
             (video_id.to_string(), hq),
-            (result.clone(), Instant::now() + Duration::from_secs(ttl_secs as u64)),
+            (result.clone(), Instant::now() + Duration::from_secs(ttl_secs)),
         );
     }
 }
@@ -1326,6 +1514,16 @@ pub fn stream(payload: &Value) -> Result<Value, String> {
     let force = payload.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
     // visitorData persisten dari Java ditanam sebelum apa pun.
     seed_visitor(payload);
+    let po = PoTokens {
+        player: payload.get("poTokenPlayer").and_then(|v| v.as_str())
+            .filter(|t| t.len() >= 20).map(|t| t.to_string()),
+        stream: payload.get("poTokenStream").and_then(|v| v.as_str())
+            .filter(|t| t.len() >= 20).map(|t| t.to_string()),
+        visitor_data: payload.get("poVisitorData").and_then(|v| v.as_str())
+            .filter(|t| !t.is_empty()).map(|t| t.to_string()),
+    };
+    let po_error = payload.get("poError").and_then(|v| v.as_str())
+        .filter(|t| !t.is_empty()).map(|t| t.to_string());
     let cancel_token = payload
         .get("cancelToken")
         .and_then(|v| v.as_str())
@@ -1344,105 +1542,223 @@ pub fn stream(payload: &Value) -> Result<Value, String> {
             return Ok(cached);
         }
     }
-    // Jaminan v1.0.5 TIDAK dilonggarkan: visitorData selalu dipakai
-    // (tanpa visitorData hanya bila kedua sumbernya gagal diambil) dan
-    // URL selalu di-probe sebelum diserahkan ke player / masuk cache.
-    // Yang berubah di v1.0.6: client tidak lagi dicoba BERURUTAN
-    // (client lambat/gagal memblokir client berikutnya sampai timeout,
-    // terukur 11-16 detik di VM), melainkan balapan staggered —
-    // client pertama jalan seketika, cadangan menyusul 600/1200 ms
-    // kemudian bila belum ada pemenang; yang pertama lolos probe
-    // menang, sisanya berhenti sebelum probe. force=true membalik
-    // urutan stagger (client lain dulu) seperti v1.0.5.
+    // Dua ronde balapan client staggered (600 ms antar client):
+    // ronde 1 visitorData cache/persistensi, ronde 2 visitorData
+    // SEGAR + varian gl=ID untuk VISIONOS_1.02. Di HP Ari semua
+    // client gagal bersamaan padahal VM lolos (2026-12-28) — pola
+    // flag bot per IP/visitorData; ronde kedua mengganti identitas
+    // visitor dan diversifikasi client (IOS/ANDROID) memberi jalur
+    // lain. Probe Deep menang seketika; Shallow/Unprobed ditahan
+    // sebagai cadangan sampai semua client melapor atau tenggang
+    // 3 detik, supaya URL kena cap tidak mengalahkan VISIONOS yang
+    // sedikit lebih lambat. force=true memulai dari ronde segar.
+    let mut last_resort: Option<Value> = None;
+    let mut round_errors: Vec<String> = Vec::new();
+    for round in 0..2 {
+        let fresh = force || round == 1;
+        match stream_round(
+            video_id,
+            hq,
+            fresh,
+            round == 1,
+            cancel_token.as_deref(),
+            t_start,
+            &po,
+        ) {
+            Ok((result, tier)) => {
+                if tier == ProbeTier::Unprobed && round == 0 && !force {
+                    // Belum terbukti bisa diputar: coba ronde segar
+                    // dulu, simpan ini sebagai usaha terakhir.
+                    last_resort = Some(result);
+                    continue;
+                }
+                return Ok(result);
+            }
+            Err(e) => {
+                if e == "dibatalkan" {
+                    return Err(e);
+                }
+                round_errors.push(format!("r{}[{e}]", round + 1));
+            }
+        }
+    }
+    if let Some(result) = last_resort {
+        return Ok(result);
+    }
+    // Fallback proxy server Azusa: hanya bila kegagalan langsungnya
+    // LOGIN_REQUIRED/playability (flag bot IP), bukan transport —
+    // jalur langsung tetap utama dan proxy tidak dipakai untuk
+    // menambal koneksi HP yang mati.
+    let joined = round_errors.join(" ");
+    if joined.contains("LOGIN_REQUIRED")
+        || joined.contains("UNPLAYABLE")
+        || joined.contains("tidak bisa di")
+    {
+        let token = payload.get("accessToken").and_then(|v| v.as_str());
+        match server_proxy_fallback(video_id, hq, token, t_start) {
+            Ok(result) => return Ok(result),
+            Err(e) => round_errors.push(format!("server[{e}]")),
+        }
+    }
+    // Semua gagal: buang cache visitorData supaya percobaan
+    // berikutnya tidak mengulang identitas yang ditandai server.
+    if let Ok(mut guard) = GUIDE_VISITOR.lock() {
+        *guard = None;
+    }
+    if let Ok(mut guard) = NEWPIPE_VISITOR.lock() {
+        *guard = None;
+    }
+    if let Some(e) = &po_error {
+        round_errors.push(format!("po[{e}]"));
+    } else if po.player.is_some() {
+        round_errors.push("po[token-terpasang]".to_string());
+    }
+    Err(format!(
+        "stream audio tidak tersedia {}",
+        round_errors.join(" ")
+    ))
+}
+
+/// Satu ronde balapan ladder client. Mengembalikan URL + tingkat
+/// probe-nya; hanya Deep/Shallow yang masuk cache.
+fn stream_round(
+    video_id: &str,
+    hq: bool,
+    fresh_visitor: bool,
+    id_variant: bool,
+    cancel_token: Option<&str>,
+    t_start: Instant,
+    po: &PoTokens,
+) -> Result<(Value, ProbeTier), String> {
     let mut clients = stream_clients();
-    if force && clients.len() > 1 {
-        clients.rotate_left(1);
+    if id_variant {
+        for def in clients.iter_mut() {
+            if def.name == "VISIONOS_1.02" {
+                def.client["gl"] = json!("ID");
+                def.client["hl"] = json!("id");
+            }
+        }
     }
     let n_clients = clients.len();
     let done = Arc::new(AtomicBool::new(false));
-    let (tx, rx) = std::sync::mpsc::channel::<Result<(Value, u64), String>>();
+    let (tx, rx) =
+        std::sync::mpsc::channel::<Result<(Value, u64, ProbeTier), String>>();
     for (i, def) in clients.into_iter().enumerate() {
         let tx = tx.clone();
         let done = Arc::clone(&done);
         let video_id = video_id.to_string();
-        let cancel_token = cancel_token.clone();
+        let cancel_token = cancel_token.map(|t| t.to_string());
+        let po = po.clone();
         std::thread::spawn(move || {
-            // Stagger: beri client yang lebih terbukti kesempatan
-            // menang sendirian tanpa berebut jaringan.
             if i > 0 {
                 std::thread::sleep(Duration::from_millis(600 * i as u64));
             }
-            if done.load(Ordering::Relaxed) || token_cancelled(cancel_token.as_deref()) {
+            if done.load(Ordering::Relaxed)
+                || token_cancelled(cancel_token.as_deref())
+            {
                 return;
             }
-            // visitorData per resep client, jatuh ke sumber lain bila
-            // sumber utamanya gagal; None hanya usaha terakhir.
-            let vd = if def.new_pipe {
-                newpipe_visitor_data(&def).or_else(guide_visitor_data)
-            } else {
-                guide_visitor_data().or_else(|| {
-                    let clients = stream_clients();
-                    clients
-                        .iter()
-                        .find(|c| c.new_pipe)
-                        .and_then(newpipe_visitor_data)
-                })
-            };
-            if done.load(Ordering::Relaxed) || token_cancelled(cancel_token.as_deref()) {
+            // Stream PO token terikat visitorData BotGuard: pakai
+            // itu untuk semua client supaya binding-nya cocok.
+            let vd = po.visitor_data.clone()
+                .or_else(|| round_visitor_data(fresh_visitor));
+            if done.load(Ordering::Relaxed)
+                || token_cancelled(cancel_token.as_deref())
+            {
                 return;
             }
-            let outcome = try_stream_client(&video_id, &def, vd.as_deref(), hq)
-                .and_then(|result| {
-                    if done.load(Ordering::Relaxed)
-                        || token_cancelled(cancel_token.as_deref())
-                    {
-                        return Err("dibatalkan".to_string());
+            let outcome = try_stream_client(&video_id, &def, vd.as_deref(), hq, &po)
+                .and_then(|candidates| {
+                    // Maksimal 3 kandidat format di-probe per client:
+                    // format berikutnya hanya bila yang sebelumnya
+                    // ditolak keras (403), bukan transport.
+                    let mut last = format!("{}:tanpa-kandidat", def.name);
+                    let mut fallback: Option<(Value, u64, ProbeTier)> = None;
+                    for result in candidates.into_iter().take(3) {
+                        if done.load(Ordering::Relaxed)
+                            || token_cancelled(cancel_token.as_deref())
+                        {
+                            return Err("dibatalkan".to_string());
+                        }
+                        let t_probe = Instant::now();
+                        match probe_stream(&result) {
+                            Ok(ProbeTier::Deep) => {
+                                return Ok((
+                                    result,
+                                    t_probe.elapsed().as_millis() as u64,
+                                    ProbeTier::Deep,
+                                ));
+                            }
+                            Ok(tier) => {
+                                if fallback
+                                    .as_ref()
+                                    .map_or(true, |(_, _, t)| tier > *t)
+                                {
+                                    fallback = Some((
+                                        result,
+                                        t_probe.elapsed().as_millis() as u64,
+                                        tier,
+                                    ));
+                                }
+                            }
+                            Err(detail) => {
+                                last = format!(
+                                    "{}:itag{} {detail}",
+                                    def.name,
+                                    result
+                                        .get("itag")
+                                        .and_then(|i| i.as_i64())
+                                        .map(|i| i.to_string())
+                                        .unwrap_or_else(|| "?".into())
+                                );
+                            }
+                        }
                     }
-                    let t_probe = Instant::now();
-                    if probe_stream(&result) {
-                        Ok((result, t_probe.elapsed().as_millis() as u64))
-                    } else {
-                        Err(format!(
-                            "probe stream gagal untuk client {} (URL ditolak server)",
-                            def.name
-                        ))
-                    }
+                    fallback.ok_or(last)
                 });
             let _ = tx.send(outcome);
         });
     }
     drop(tx);
-    let mut last_err = "tidak ada client yang berhasil".to_string();
-    let mut failures = 0usize;
+    let mut errors: Vec<String> = Vec::new();
+    let mut reported = 0usize;
+    let mut best: Option<(Value, u64, ProbeTier)> = None;
+    let mut fallback_deadline: Option<Instant> = None;
     loop {
-        if token_cancelled(cancel_token.as_deref()) {
+        if token_cancelled(cancel_token) {
             done.store(true, Ordering::Relaxed);
             return Err("dibatalkan".into());
         }
+        if reported >= n_clients {
+            break;
+        }
+        if let Some(deadline) = fallback_deadline {
+            if Instant::now() >= deadline {
+                break;
+            }
+        }
         match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(Ok((mut result, probe_ms))) => {
-                done.store(true, Ordering::Relaxed);
-                if let Value::Object(map) = &mut result {
-                    map.remove("_contentLength");
-                    map.insert("cached".into(), json!(false));
-                    map.insert(
-                        "_timing".into(),
-                        json!({ "resolveMs": t_start.elapsed().as_millis() as u64,
-                                "probeMs": probe_ms, "cached": false }),
-                    );
-                    map.insert("_visitor".into(), visitor_snapshot());
+            Ok(Ok((result, probe_ms, tier))) => {
+                reported += 1;
+                if tier == ProbeTier::Deep {
+                    best = Some((result, probe_ms, tier));
+                    break;
                 }
-                // Hanya URL ter-probe yang masuk cache.
-                stream_cache_put(video_id, hq, &result);
-                return Ok(result);
+                if best
+                    .as_ref()
+                    .map_or(true, |(_, _, t)| tier > *t)
+                {
+                    best = Some((result, probe_ms, tier));
+                }
+                if fallback_deadline.is_none() {
+                    fallback_deadline =
+                        Some(Instant::now() + Duration::from_secs(3));
+                }
             }
             Ok(Err(e)) => {
-                failures += 1;
+                reported += 1;
                 if e != "dibatalkan" {
-                    last_err = e;
-                }
-                if failures >= n_clients {
-                    break;
+                    errors.push(e);
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
@@ -1450,7 +1766,131 @@ pub fn stream(payload: &Value) -> Result<Value, String> {
         }
     }
     done.store(true, Ordering::Relaxed);
-    Err(format!("stream audio tidak tersedia: {last_err}"))
+    match best {
+        Some((mut result, probe_ms, tier)) => {
+            if let Value::Object(map) = &mut result {
+                map.remove("_contentLength");
+                map.insert("cached".into(), json!(false));
+                map.insert(
+                    "_timing".into(),
+                    json!({ "resolveMs": t_start.elapsed().as_millis() as u64,
+                            "probeMs": probe_ms, "cached": false }),
+                );
+                map.insert(
+                    "probeTier".into(),
+                    json!(match tier {
+                        ProbeTier::Deep => "deep",
+                        ProbeTier::Shallow => "shallow",
+                        ProbeTier::Unprobed => "unprobed",
+                    }),
+                );
+                map.insert("_visitor".into(), visitor_snapshot());
+            }
+            if tier != ProbeTier::Unprobed {
+                stream_cache_put(video_id, hq, &result);
+            }
+            Ok((result, tier))
+        }
+        None => Err(if errors.is_empty() {
+            "tidak-ada-client".to_string()
+        } else {
+            errors.join(" | ")
+        }),
+    }
+}
+
+/// Fallback proxy stream server Azusa (VM, IP tidak terflag) saat
+/// resolve langsung di HP kena LOGIN_REQUIRED/playability di semua
+/// client (flag bot per IP, terbukti 2026-12-28). URL tunnel Pinggy
+/// berputar ~60 menit; watcher VM memperbarui public/proxy-url.json
+/// di repo web dan aplikasi membacanya dari raw GitHub. Proxy
+/// me-resolve + meneruskan Range dari IP VM (URL googlevideo
+/// terikat IP resolver, jadi byte-nya yang di-proxy, bukan URL-nya)
+/// dan mewajibkan JWT Supabase user yang login — bukan open proxy.
+const PROXY_CONFIG_URL: &str =
+    "https://raw.githubusercontent.com/ariardana/Azusa-Music/main/public/proxy-url.json";
+
+fn valid_proxy_base(url: &str) -> bool {
+    // Hanya tunnel Pinggy https; config repo tidak boleh mengarahkan
+    // aplikasi (beserta JWT-nya) ke host sembarangan.
+    let Some(host) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let host = host.split('/').next().unwrap_or("");
+    host.ends_with(".run.pinggy-free.link")
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+}
+
+fn server_proxy_fallback(
+    video_id: &str,
+    hq: bool,
+    access_token: Option<&str>,
+    t_start: Instant,
+) -> Result<Value, String> {
+    let token = access_token
+        .filter(|t| t.len() >= 20)
+        .ok_or("proxy:tanpa-sesi-login")?;
+    let cfg = http::get(
+        &format!(
+            "{PROXY_CONFIG_URL}?t={}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+        ),
+        &[("User-Agent", WEB_UA)],
+        8,
+    )
+    .map_err(|e| format!("proxy:config-{e}"))?;
+    if !cfg.ok() {
+        return Err(format!("proxy:config-{}", cfg.status));
+    }
+    let base = cfg
+        .json()
+        .ok()
+        .and_then(|d| d.get("url").and_then(|u| u.as_str()).map(|s| s.trim_end_matches('/').to_string()))
+        .filter(|u| valid_proxy_base(u))
+        .ok_or("proxy:config-url-tidak-valid")?;
+    let url = format!("{base}/stream?v={video_id}");
+    let auth = format!("Bearer {token}");
+    let headers: [(&str, &str); 3] = [
+        ("Authorization", &auth),
+        ("X-Pinggy-No-Screen", "true"),
+        ("User-Agent", WEB_UA),
+    ];
+    // Probe awal+ tengah sebelum menyerahkan ke MediaPlayer, sama
+    // seperti jalur langsung; 401 = sesi kedaluwarsa/ditolak proxy.
+    let head = http::probe_range_headers(&url, &headers, "bytes=0-511")
+        .map_err(|e| format!("proxy:probe-{e}"))?;
+    if head != 206 && head != 200 {
+        return Err(format!("proxy:probe{head}"));
+    }
+    let deep = http::probe_range_headers(&url, &headers, "bytes=1000000-1000511")
+        .unwrap_or(0);
+    if deep != 206 && deep != 200 {
+        return Err(format!("proxy:probe-tengah{deep}"));
+    }
+    let result = json!({
+        "url": url,
+        "mimeType": "audio/mp4",
+        "client": "SERVER_PROXY",
+        "probeTier": "deep",
+        "cached": false,
+        "headers": {
+            "Authorization": auth,
+            "X-Pinggy-No-Screen": "true",
+            "User-Agent": WEB_UA,
+        },
+        "_timing": { "resolveMs": t_start.elapsed().as_millis() as u64,
+                     "probeMs": 0, "cached": false },
+        "_visitor": visitor_snapshot(),
+    });
+    // Tunnel berputar ~60 menit: cache pendek saja (10 menit) lewat
+    // ttlSecs eksplisit, jangan 30 menit bawaan tanpa expire=.
+    stream_cache_put_ttl(video_id, hq, &result, 600);
+    Ok(result)
 }
 
 /// Buang URL stream dari cache (dipanggil UI saat MediaPlayer menolak
@@ -2128,19 +2568,50 @@ pub fn download_start(payload: &Value) -> Result<Value, String> {
     // Tanpa API key loader.to (web menyimpannya di env server; di aplikasi
     // tidak ada tempat aman menyimpannya) — endpoint keyless dicoba apa
     // adanya, penolakan diteruskan sebagai error jujur.
+    //
+    // Di HP Ari tahap ini gagal "koneksi ke server gagal (invalid data)"
+    // sementara dari VM selalu jalan: loader.to di belakang Cloudflare
+    // menjawab gzip+chunked, dan jalur itu yang paling rapuh di jaringan
+    // seluler. Minta identity (tanpa kompresi) khusus converter dan coba
+    // ulang 3x — kegagalan transport sesaat tidak boleh langsung mematikan
+    // unduhan. Error menyebut tahapnya supaya laporan berikutnya terbaca.
     let target = http::enc(&format!("https://www.youtube.com/watch?v={video_id}"));
-    let resp = http::get(
-        &format!("https://loader.to/ajax/download.php?format=mp3&url={target}"),
-        &[("User-Agent", DL_UA), ("Referer", "https://loader.to/")],
-        15,
-    )?;
+    let mut last_err = String::new();
+    let mut resp = None;
+    for attempt in 0..3 {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(700 * attempt));
+        }
+        match http::get(
+            &format!("https://loader.to/ajax/download.php?format=mp3&url={target}"),
+            &[
+                ("User-Agent", DL_UA),
+                ("Referer", "https://loader.to/"),
+                ("Accept-Encoding", "identity"),
+            ],
+            20,
+        ) {
+            Ok(r) => {
+                resp = Some(r);
+                break;
+            }
+            Err(e) => last_err = e,
+        }
+    }
+    let resp = resp.ok_or_else(|| {
+        format!("unduh gagal di tahap memulai konversi: {last_err}")
+    })?;
     if !resp.ok() {
-        return Err(format!("converter merespons {}", resp.status));
+        return Err(format!(
+            "unduh gagal di tahap memulai konversi: converter merespons {}",
+            resp.status
+        ));
     }
     let d = resp.json().map_err(|_| {
-        "converter mengembalikan respons non-JSON (mungkin diblokir)".to_string()
+        "unduh gagal di tahap memulai konversi: converter mengembalikan respons non-JSON (mungkin diblokir)".to_string()
     })?;
-    let success = d.get("success").and_then(|v| v.as_bool()).unwrap_or(false);
+    // success/id juga bisa string/number, sama seperti progress.
+    let success = json_truthy(d.get("success"));
     let progress_url = d.get("progress_url").and_then(|v| v.as_str());
     if !success || d.get("id").is_none() || progress_url.is_none() {
         let reason = d
@@ -2149,7 +2620,10 @@ pub fn download_start(payload: &Value) -> Result<Value, String> {
             .or_else(|| d.get("error"))
             .and_then(|v| v.as_str())
             .unwrap_or("converter menolak lagu ini");
-        return Err(reason.chars().take(300).collect());
+        let reason: String = reason.chars().take(300).collect();
+        return Err(format!(
+            "unduh gagal di tahap memulai konversi: {reason}"
+        ));
     }
     Ok(json!({
         "jobId": d.get("id").cloned().unwrap_or(Value::Null),
@@ -2184,16 +2658,22 @@ pub fn download_progress(payload: &Value) -> Result<Value, String> {
     }
     // Tanpa redirect: host progress sudah divalidasi allowlist di atas,
     // redirect tidak boleh membawanya ke host lain (audit R10).
-    let resp = http::get_no_redirect(purl, &[("User-Agent", DL_UA)], 15)?;
+    let resp = http::get_no_redirect(
+        purl,
+        &[("User-Agent", DL_UA), ("Accept-Encoding", "identity")],
+        20,
+    )
+    .map_err(|e| format!("unduh gagal di tahap menunggu konversi: {e}"))?;
     if !resp.ok() {
         return Err(format!(
-            "permintaan progress converter gagal ({})",
+            "unduh gagal di tahap menunggu konversi: converter merespons {}",
             resp.status
         ));
     }
-    let d = resp
-        .json()
-        .map_err(|_| "converter mengembalikan progress non-JSON".to_string())?;
+    let d = resp.json().map_err(|_| {
+        "unduh gagal di tahap menunggu konversi: converter mengembalikan progress non-JSON"
+            .to_string()
+    })?;
     Ok(parse_download_progress(&d))
 }
 
@@ -2259,6 +2739,47 @@ fn parse_download_progress(d: &Value) -> Value {
     })
 }
 
+/// Nama file unduhan "Artis - Judul.mp3" -> {artist, title, ext, audio}.
+/// Logika parse di Rust; Java hanya menampilkan. Ekstensi audio yang
+/// dikenal: mp3 (converter), m4a/webm (fallback stream langsung).
+pub fn downloaded_parse(payload: &Value) -> Result<Value, String> {
+    let name = req_str(payload, "fileName")?;
+    Ok(parse_downloaded_name(name))
+}
+
+fn parse_downloaded_name(name: &str) -> Value {
+    let base = name.rsplit('/').next().unwrap_or(name).trim();
+    let (stem, ext) = match base.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() && e.len() <= 5 => {
+            (s.trim(), e.to_ascii_lowercase())
+        }
+        _ => (base, String::new()),
+    };
+    let audio = matches!(ext.as_str(), "mp3" | "m4a" | "webm" | "opus" | "ogg" | "aac" | "flac" | "wav");
+    // Buang sufiks duplikat DownloadManager " (1)", " (2)", dst.
+    let stem = match stem.rsplit_once(" (") {
+        Some((s, tail)) if tail.ends_with(')')
+            && tail[..tail.len() - 1].chars().all(|c| c.is_ascii_digit())
+            && !tail[..tail.len() - 1].is_empty() =>
+        {
+            s.trim()
+        }
+        _ => stem,
+    };
+    let (artist, title) = match stem.split_once(" - ") {
+        Some((a, t)) if !a.trim().is_empty() && !t.trim().is_empty() => {
+            (a.trim().to_string(), t.trim().to_string())
+        }
+        _ => (String::new(), stem.to_string()),
+    };
+    json!({
+        "artist": artist,
+        "title": if title.is_empty() { base.to_string() } else { title },
+        "ext": ext,
+        "audio": audio,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2291,6 +2812,23 @@ mod tests {
         let r = parse_download_progress(&d);
         assert_eq!(r["done"], false);
         assert!(r["url"].is_null());
+    }
+
+    #[test]
+    fn downloaded_name_parses_artist_title() {
+        let r = parse_downloaded_name("Difarina Indra Adella - Dahlia.mp3");
+        assert_eq!(r["artist"], "Difarina Indra Adella");
+        assert_eq!(r["title"], "Dahlia");
+        assert_eq!(r["audio"], true);
+        let r = parse_downloaded_name("Azusa Music/Tulus - Hati-Hati di Jalan (1).m4a");
+        assert_eq!(r["artist"], "Tulus");
+        assert_eq!(r["title"], "Hati-Hati di Jalan");
+        assert_eq!(r["ext"], "m4a");
+        let r = parse_downloaded_name("tanpa artis.webm");
+        assert_eq!(r["artist"], "");
+        assert_eq!(r["title"], "tanpa artis");
+        let r = parse_downloaded_name("catatan.txt");
+        assert_eq!(r["audio"], false);
     }
 
     #[test]
@@ -2328,6 +2866,67 @@ mod tests {
         assert_eq!(pick_audio_format(&formats_hq, false).unwrap()["itag"], 140);
         // Tanpa mp4 sama sekali, Maks jatuh ke audio bitrate tertinggi.
         assert_eq!(pick_audio_format(&formats3, true).unwrap()["itag"], 251);
+    }
+
+    #[test]
+    fn audio_candidates_fall_through_formats() {
+        let formats = vec![
+            json!({"itag": 249, "mimeType": "audio/webm", "bitrate": 50000, "url": "https://x/249"}),
+            json!({"itag": 251, "mimeType": "audio/webm", "bitrate": 160000, "url": "https://x/251"}),
+            json!({"itag": 139, "mimeType": "audio/mp4", "bitrate": 48000, "url": "https://x/139"}),
+            json!({"itag": 140, "mimeType": "audio/mp4", "bitrate": 131000, "url": "https://x/140"}),
+            json!({"itag": 18, "mimeType": "video/mp4", "bitrate": 500000, "url": "https://x/18"}),
+        ];
+        let itags: Vec<i64> = audio_candidates(&formats, false)
+            .iter()
+            .filter_map(|f| f["itag"].as_i64())
+            .collect();
+        // Pilihan utama 140 dulu, lalu mp4 lain, lalu webm bitrate menurun.
+        assert_eq!(itags, vec![140, 139, 251, 249]);
+    }
+
+    #[test]
+    fn probe_tiers_distinguish_po_cap_from_dead_url() {
+        // VISIONOS: awal + dalam lolos.
+        assert_eq!(
+            classify_probe(&Ok(206), Some(&Ok(206))).unwrap(),
+            ProbeTier::Deep
+        );
+        // IOS/ANDROID/ANDROID_VR kena cap PO token: awal lolos,
+        // dalam 403 -> cadangan Shallow, bukan gagal total.
+        assert_eq!(
+            classify_probe(&Ok(206), Some(&Ok(403))).unwrap(),
+            ProbeTier::Shallow
+        );
+        // File pendek tanpa probe dalam.
+        assert_eq!(classify_probe(&Ok(200), None).unwrap(), ProbeTier::Deep);
+        // Transport gagal bukan bukti URL mati.
+        assert_eq!(
+            classify_probe(&Err("timeout".into()), None).unwrap(),
+            ProbeTier::Unprobed
+        );
+        // Awal ditolak keras = URL mati untuk client ini.
+        assert_eq!(
+            classify_probe(&Ok(403), Some(&Ok(403))).unwrap_err(),
+            "probe403/403"
+        );
+        assert!(ProbeTier::Deep > ProbeTier::Shallow);
+        assert!(ProbeTier::Shallow > ProbeTier::Unprobed);
+    }
+
+    #[test]
+    fn stream_ladder_leads_with_visionos() {
+        let names: Vec<&str> = stream_clients().iter().map(|c| c.name).collect();
+        assert_eq!(
+            names,
+            vec![
+                "VISIONOS_1.02",
+                "VISIONOS_1.04",
+                "IOS_20.10.4",
+                "ANDROID_20.10.38",
+                "ANDROID_VR_1.65.10"
+            ]
+        );
     }
 
     #[test]
@@ -2370,6 +2969,27 @@ mod tests {
         assert!(token_cancelled(Some("tok-uji-106")));
         assert!(!token_cancelled(Some("tok-lain")));
         assert!(!token_cancelled(None));
+    }
+
+    #[test]
+    fn append_pot_adds_stream_token() {
+        assert_eq!(append_pot("https://x/v?a=1", Some("tok")), "https://x/v?a=1&pot=tok");
+        assert_eq!(append_pot("https://x/v", Some("tok")), "https://x/v?pot=tok");
+        assert_eq!(append_pot("https://x/v?pot=old", Some("tok")), "https://x/v?pot=old");
+        assert_eq!(append_pot("https://x/v?a=1", None), "https://x/v?a=1");
+    }
+
+    #[test]
+    fn proxy_base_validation() {
+        assert!(valid_proxy_base(
+            "https://nicoa-2a04-4e41-28-2bfc--1ee8-abfc.run.pinggy-free.link"
+        ));
+        assert!(!valid_proxy_base("http://x.run.pinggy-free.link"));
+        assert!(!valid_proxy_base("https://evil.example.com"));
+        assert!(!valid_proxy_base(
+            "https://x.run.pinggy-free.link.evil.example.com"
+        ));
+        assert!(!valid_proxy_base("https://run.pinggy-free.link@evil.com"));
     }
 
     #[test]

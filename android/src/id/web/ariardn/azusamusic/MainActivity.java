@@ -3,7 +3,9 @@ package id.web.ariardn.azusamusic;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
+import android.content.ContentUris;
 import android.content.Context;
+import android.database.Cursor;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
@@ -12,6 +14,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
@@ -845,7 +848,15 @@ public class MainActivity extends Activity {
     }
 
     private void toast(String msg) {
-        Toast toast = Toast.makeText(this, msg, Toast.LENGTH_SHORT);
+        toast(msg, Toast.LENGTH_SHORT);
+    }
+
+    private void toastLong(String msg) {
+        toast(msg, Toast.LENGTH_LONG);
+    }
+
+    private void toast(String msg, int duration) {
+        Toast toast = Toast.makeText(this, msg, duration);
         View v = toast.getView();
         if (v != null) {
             v.setBackground(Ui.round(0xFF2A2A2A, 10, this));
@@ -2060,8 +2071,8 @@ public class MainActivity extends Activity {
         LinearLayout chips = Ui.row(this);
         String[][] tabs = {
                 {"playlists", I18n.t("playlists")}, {"favorites", I18n.t("favorites")},
-                {"saved", I18n.t("saved")}, {"history", I18n.t("history")},
-                {"stats", I18n.t("stats")}};
+                {"saved", I18n.t("saved")}, {"downloads", I18n.t("downloads")},
+                {"history", I18n.t("history")}, {"stats", I18n.t("stats")}};
         for (final String[] t : tabs) {
             TextView chip = Ui.chip(this, t[1], t[0].equals(libraryTab), v -> {
                 libraryTab = t[0];
@@ -2080,6 +2091,7 @@ public class MainActivity extends Activity {
         else if ("favorites".equals(libraryTab)) buildSongListTab(col, store.favorites, I18n.t("liked_songs"), "favorites");
         else if ("history".equals(libraryTab)) buildSongListTab(col, store.history, I18n.t("history"), "history");
         else if ("saved".equals(libraryTab)) buildSavedTab(col);
+        else if ("downloads".equals(libraryTab)) buildDownloadsTab(col);
         else buildStatsTab(col);
         return scroll;
     }
@@ -2222,6 +2234,180 @@ public class MainActivity extends Activity {
             if (i % 2 == 0) p.rightMargin = Ui.dp(this, 6);
             row.addView(card, p);
         }
+    }
+
+    // ================= Lagu unduhan =================
+    /** Gabungan registry unduhan aplikasi + file audio di
+     *  Downloads/Azusa Music (MediaStore), dedupe nama file. Entri
+     *  registry yang file-nya sudah hilang tetap tampil dengan tanda,
+     *  supaya bisa dibersihkan user. */
+    private List<Store.Downloaded> downloadedSongs() {
+        Map<String, Store.Downloaded> byName =
+                new java.util.LinkedHashMap<String, Store.Downloaded>();
+        for (Store.Downloaded d : store.downloaded) byName.put(d.fileName, d);
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                String[] proj = {MediaStore.Audio.Media._ID,
+                        MediaStore.Audio.Media.DISPLAY_NAME,
+                        MediaStore.Audio.Media.TITLE,
+                        MediaStore.Audio.Media.ARTIST};
+                Cursor c = getContentResolver().query(
+                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, proj,
+                        MediaStore.Audio.Media.RELATIVE_PATH + " LIKE ?",
+                        new String[]{"Download/Azusa Music/%"},
+                        MediaStore.Audio.Media.DATE_ADDED + " DESC");
+                if (c != null) {
+                    while (c.moveToNext()) {
+                        String name = c.getString(1);
+                        if (name == null || byName.containsKey(name)) continue;
+                        Store.Downloaded d = new Store.Downloaded();
+                        d.fileName = name;
+                        d.uri = ContentUris.withAppendedId(
+                                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                                c.getLong(0)).toString();
+                        String title = c.getString(2);
+                        String artist = c.getString(3);
+                        if (title != null && !title.isEmpty()
+                                && !"<unknown>".equals(title)) d.title = title;
+                        if (artist != null && !"<unknown>".equals(artist)) {
+                            d.artist = artist;
+                        }
+                        if (d.title.isEmpty()) {
+                            // Parse "Artis - Judul.ext" di core Rust.
+                            JSONObject payload = new JSONObject();
+                            try { payload.put("fileName", name); }
+                            catch (Exception ignored) {}
+                            JSONObject parsed = null;
+                            try {
+                                parsed = Core.call("downloadedParse", payload);
+                            } catch (Exception ignored) {}
+                            if (parsed != null) {
+                                d.title = parsed.optString("title");
+                                if (d.artist.isEmpty()) {
+                                    d.artist = parsed.optString("artist");
+                                }
+                            }
+                        }
+                        if (d.title.isEmpty()) d.title = name;
+                        byName.put(name, d);
+                    }
+                    c.close();
+                }
+            } catch (Exception ignored) {}
+        }
+        return new ArrayList<Store.Downloaded>(byName.values());
+    }
+
+    /** Status unduhan dari DownloadManager: -1 tidak diketahui/selesai. */
+    private int downloadStatus(Store.Downloaded d) {
+        if (d.downloadId < 0) return -1;
+        try {
+            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm == null) return -1;
+            Cursor c = dm.query(new DownloadManager.Query()
+                    .setFilterById(d.downloadId));
+            int status = -1;
+            if (c != null) {
+                if (c.moveToFirst()) {
+                    status = c.getInt(c.getColumnIndexOrThrow(
+                            DownloadManager.COLUMN_STATUS));
+                    String local = c.getString(c.getColumnIndexOrThrow(
+                            DownloadManager.COLUMN_LOCAL_URI));
+                    if (local != null && !local.isEmpty()
+                            && !local.equals(d.uri)) {
+                        d.uri = local;
+                        store.save();
+                    }
+                }
+                c.close();
+            }
+            return status;
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    private boolean downloadedFileExists(Store.Downloaded d) {
+        if (d.uri == null || d.uri.isEmpty()) return false;
+        try {
+            java.io.InputStream in = getContentResolver()
+                    .openInputStream(Uri.parse(d.uri));
+            if (in == null) return false;
+            in.close();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void buildDownloadsTab(LinearLayout col) {
+        final List<Store.Downloaded> items = downloadedSongs();
+        if (items.isEmpty()) {
+            col.addView(emptyView("download", I18n.t("empty_downloads_title"),
+                    I18n.t("empty_downloads_sub"), I18n.t("find_songs"),
+                    () -> showTab("search")));
+            return;
+        }
+        // Antrean putar hanya yang file-nya ada.
+        final List<Store.Song> playable = new ArrayList<Store.Song>();
+        final Map<String, Integer> playableIndex = new HashMap<String, Integer>();
+        for (Store.Downloaded d : items) {
+            if (downloadedFileExists(d)) {
+                playableIndex.put(d.fileName, playable.size());
+                playable.add(d.toSong());
+            }
+        }
+        if (!playable.isEmpty()) {
+            LinearLayout actions = Ui.row(this);
+            TextView playAll = Ui.pill(this, I18n.t("play_all"), true,
+                    v -> playFromList(playable, 0,
+                            I18n.t("downloaded_songs"), true));
+            actions.addView(playAll, Ui.lp(0, ViewGroup.LayoutParams.WRAP_CONTENT));
+            ((LinearLayout.LayoutParams) playAll.getLayoutParams()).weight = 1;
+            col.addView(actions, Ui.lpM(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 0, Ui.dp(this, 8), 0, Ui.dp(this, 12)));
+        }
+        for (final Store.Downloaded d : items) {
+            int status = downloadStatus(d);
+            boolean running = status == DownloadManager.STATUS_RUNNING
+                    || status == DownloadManager.STATUS_PENDING
+                    || status == DownloadManager.STATUS_PAUSED;
+            boolean exists = downloadedFileExists(d);
+            String sub = d.artist;
+            if (running) sub = I18n.t("downloading_file");
+            else if (!exists) sub = I18n.t("download_missing");
+            final Integer idx = playableIndex.get(d.fileName);
+            col.addView(songRowFull(d.toSong(), 0, sub,
+                    () -> {
+                        if (idx != null) {
+                            playFromList(playable, idx,
+                                    I18n.t("downloaded_songs"), true);
+                        } else {
+                            toast(running ? I18n.t("downloading_file")
+                                    : I18n.t("download_missing"));
+                        }
+                    },
+                    () -> showDownloadedMenu(d)));
+        }
+    }
+
+    private void showDownloadedMenu(final Store.Downloaded d) {
+        List<MenuEntry> entries = new ArrayList<MenuEntry>();
+        entries.add(new MenuEntry(I18n.t("delete_download"), () -> {
+            // Hapus file-nya (MediaStore/content uri atau file biasa),
+            // lalu entri registry; file yang sudah hilang cukup registry.
+            try {
+                if (d.uri != null && d.uri.startsWith("content://")) {
+                    getContentResolver().delete(Uri.parse(d.uri), null, null);
+                } else if (d.uri != null && d.uri.startsWith("file://")) {
+                    new java.io.File(Uri.parse(d.uri).getPath()).delete();
+                }
+            } catch (Exception ignored) {}
+            store.removeDownloaded(d);
+            toast(I18n.t("download_deleted"));
+            showTab("library");
+        }));
+        showMenuDialog(d.title, entries);
     }
 
     private void buildStatsTab(LinearLayout col) {
@@ -3827,7 +4013,9 @@ public class MainActivity extends Activity {
 
     private void onPlayError(String message) {
         consecutiveErrors++;
-        toast(message == null || message.isEmpty() ? I18n.t("error") : message);
+        // Error pemutaran memuat rincian per client: tampil lebih lama
+        // supaya terbaca/ter-screenshot sebelum lagu berikutnya.
+        toastLong(message == null || message.isEmpty() ? I18n.t("error") : message);
         if (consecutiveErrors <= 3 && current != null) {
             handler.postDelayed(() -> next(false), 600);
         } else {

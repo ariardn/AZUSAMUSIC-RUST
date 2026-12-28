@@ -22,6 +22,8 @@ import java.util.concurrent.Executors;
 public final class Store {
     public static class Song {
         public String videoId = "", title = "", artist = "", artistBrowseId = "", thumbnail = "", duration = "";
+        /** Uri file lokal hasil unduhan; kosong = putar lewat stream. */
+        public String localUri = "";
         public Song() {}
         public Song(String videoId, String title, String artist, String artistBrowseId,
                     String thumbnail, String duration) {
@@ -124,8 +126,47 @@ public final class Store {
         }
     }
 
+    /** Satu file lagu hasil unduhan aplikasi (registry lokal; file-nya
+     *  sendiri di Downloads/Azusa Music lewat DownloadManager). */
+    public static class Downloaded {
+        public String title = "", artist = "", videoId = "", thumbnail = "";
+        public String fileName = "", uri = "";
+        public long downloadId = -1, addedAt = 0;
+        public JSONObject toJson() {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("title", title); o.put("artist", artist);
+                o.put("videoId", videoId); o.put("thumbnail", thumbnail);
+                o.put("fileName", fileName); o.put("uri", uri);
+                o.put("downloadId", downloadId); o.put("addedAt", addedAt);
+            } catch (Exception ignored) {}
+            return o;
+        }
+        public static Downloaded fromJson(JSONObject o) {
+            Downloaded d = new Downloaded();
+            if (o == null) return d;
+            d.title = clean(o.optString("title"));
+            d.artist = clean(o.optString("artist"));
+            d.videoId = clean(o.optString("videoId"));
+            d.thumbnail = clean(o.optString("thumbnail"));
+            d.fileName = clean(o.optString("fileName"));
+            d.uri = clean(o.optString("uri"));
+            d.downloadId = o.optLong("downloadId", -1);
+            d.addedAt = o.optLong("addedAt", 0);
+            return d;
+        }
+        public Song toSong() {
+            Song s = new Song(videoId, title, artist, "", thumbnail, "");
+            s.localUri = uri;
+            return s;
+        }
+    }
+
     private final SharedPreferences prefs;
     private final ExecutorService pushExec = Executors.newSingleThreadExecutor();
+    /** Registry unduhan, terbaru dulu. Bukan data akun: tidak ikut sync,
+     *  tidak dibersihkan saat logout/ganti akun. */
+    public List<Downloaded> downloaded = new ArrayList<Downloaded>();
 
     // Sesi & pengaturan
     public JSONObject session;           // {accessToken,refreshToken,expiresAt,user:{...}}
@@ -265,6 +306,16 @@ public final class Store {
             }
             String qs = get("qstate");
             if (!qs.isEmpty()) queueState = new JSONObject(qs);
+            String dl = get("downloaded");
+            if (!dl.isEmpty()) {
+                JSONArray arr = new JSONArray(dl);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    Downloaded d = Downloaded.fromJson(o);
+                    if (!d.fileName.isEmpty()) downloaded.add(d);
+                }
+            }
         } catch (Exception ignored) {}
     }
 
@@ -330,7 +381,22 @@ public final class Store {
         for (String q : searchRecents) sr.put(q);
         e.putString("srec", sr.toString());
         e.putString("qstate", queueState == null ? "" : queueState.toString());
+        JSONArray dl = new JSONArray();
+        for (Downloaded d : downloaded) dl.put(d.toJson());
+        e.putString("downloaded", dl.toString());
         e.apply();
+    }
+
+    /** Catat unduhan baru di depan registry (file sama = ganti entri lama). */
+    public void addDownloaded(Downloaded d) {
+        downloaded.removeIf(x -> x.fileName.equals(d.fileName));
+        downloaded.add(0, d);
+        save();
+    }
+
+    public void removeDownloaded(Downloaded d) {
+        downloaded.remove(d);
+        save();
     }
 
 

@@ -214,12 +214,33 @@ pub fn probe_range(url: &str, user_agent: &str, range: &str) -> Result<u16, Stri
     let resp = agent()
         .get(url)
         .config()
-        .timeout_global(Some(Duration::from_secs(3)))
+        .timeout_global(Some(Duration::from_secs(6)))
         .build()
         .header("User-Agent", user_agent)
         .header("Range", range)
         .call()
         .map_err(|e| transport_error(&e))?;
+    Ok(resp.status().as_u16())
+}
+
+/// Probe Range dengan header tambahan (fallback proxy server Azusa:
+/// Authorization JWT + X-Pinggy-No-Screen). Status saja yang kembali;
+/// header/token tidak pernah masuk pesan error.
+pub fn probe_range_headers(
+    url: &str,
+    headers: &[(&str, &str)],
+    range: &str,
+) -> Result<u16, String> {
+    let mut req = agent()
+        .get(url)
+        .config()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .build()
+        .header("Range", range);
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let resp = req.call().map_err(|e| transport_error(&e))?;
     Ok(resp.status().as_u16())
 }
 

@@ -111,6 +111,7 @@ public final class PlayerEngine {
     private String currentTitle;
     private String currentArtist;
     private String currentCoverUrl;
+    private String currentLocalUri;
     private String queueInfo;
     private Bitmap coverBitmap;
 
@@ -244,7 +245,14 @@ public final class PlayerEngine {
      */
     public void play(final String videoId, final String title,
                      final String artist, final String coverUrl) {
-        playInternal(videoId, title, artist, coverUrl, false);
+        playInternal(videoId, title, artist, coverUrl, false, null);
+    }
+
+    /** Putar file hasil unduhan dari perangkat (tanpa resolve stream). */
+    public void playLocal(final String localUri, final String videoId,
+                          final String title, final String artist,
+                          final String coverUrl) {
+        playInternal(videoId, title, artist, coverUrl, false, localUri);
     }
 
     /** Sedang resolve/buffering lagu yang diminta bunyi. */
@@ -260,6 +268,9 @@ public final class PlayerEngine {
      * snapshot; TTL/logika di core Rust.
      */
     public void warmStream() {
+        // Panaskan BotGuard PO token di background (WebView
+        // tersembunyi) supaya tap pertama tidak membayar init-nya.
+        PoTokenManager.get(ctx).warm();
         if (warmed) return;
         warmed = true;
         JSONObject payload = new JSONObject();
@@ -303,6 +314,32 @@ public final class PlayerEngine {
             if (vis != null) payload.put("visitor", vis);
         } catch (Exception ignored) {
         }
+        // Token sesi untuk fallback proxy server Azusa (core hanya
+        // memakainya bila resolve langsung kena LOGIN_REQUIRED;
+        // proxy mewajibkan JWT Supabase user yang login).
+        try {
+            String raw = ctx.getSharedPreferences("azusa", Context.MODE_PRIVATE)
+                    .getString("session", "");
+            if (raw != null && !raw.isEmpty()) {
+                String token = new JSONObject(raw).optString("accessToken", "");
+                if (!token.isEmpty()) payload.put("accessToken", token);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Tanam hasil PO token (atau error tahapnya) ke payload stream. */
+    private void putPo(JSONObject payload, JSONObject pot, String error) {
+        try {
+            if (pot != null) {
+                payload.put("poTokenPlayer", pot.optString("player"));
+                payload.put("poTokenStream", pot.optString("stream"));
+                payload.put("poVisitorData", pot.optString("visitorData"));
+            } else if (error != null && !error.isEmpty()) {
+                payload.put("poError", error);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     /**
@@ -330,7 +367,10 @@ public final class PlayerEngine {
         } catch (Exception ignored) {
         }
         putVisitorSeed(payload);
-        Core.callAsync("stream", payload, new Core.Callback() {
+        PoTokenManager.get(ctx).request(videoId, new PoTokenManager.Callback() {
+            @Override public void onResult(JSONObject pot, String error) {
+                putPo(payload, pot, error);
+                Core.callAsync("stream", payload, new Core.Callback() {
             @Override public void onOk(JSONObject data) {
                 prefetching.remove(videoId);
                 persistVisitor(data.optJSONObject("_visitor"));
@@ -339,6 +379,8 @@ public final class PlayerEngine {
             }
             @Override public void onError(String message) {
                 prefetching.remove(videoId);
+            }
+                });
             }
         });
     }
@@ -356,12 +398,12 @@ public final class PlayerEngine {
 
     private void playInternal(final String videoId, final String title,
                               final String artist, final String coverUrl,
-                              final boolean force) {
+                              final boolean force, final String localUri) {
         if (!onMainThread()) {
             main.post(new Runnable() {
                 @Override
                 public void run() {
-                    playInternal(videoId, title, artist, coverUrl, force);
+                    playInternal(videoId, title, artist, coverUrl, force, localUri);
                 }
             });
             return;
@@ -390,6 +432,7 @@ public final class PlayerEngine {
         final int gen = ++generation;
         resolveToken = "g" + gen + "-" + SystemClock.uptimeMillis();
         currentVideoId = videoId;
+        currentLocalUri = localUri;
         currentTitle = title;
         currentArtist = artist;
         currentCoverUrl = coverUrl;
@@ -454,7 +497,7 @@ public final class PlayerEngine {
                 notifyStateChanged();
                 // SponsorBlock menyusul sesudah bunyi, tidak berebut
                 // jaringan dengan resolve/prepare.
-                if (sponsorBlockEnabled) {
+                if (sponsorBlockEnabled && currentLocalUri == null) {
                     fetchSponsorSegments(gen, videoId);
                 }
             }
@@ -488,12 +531,16 @@ public final class PlayerEngine {
                     // Player menolak URL: buang dari cache core supaya
                     // tidak disajikan lagi, lalu retry sekali dengan
                     // force (resolve baru, client lain dulu, probe penuh).
+                    if (currentLocalUri != null) {
+                        fail(gen, "File unduhan tidak bisa diputar (mungkin rusak atau terhapus).");
+                        return true;
+                    }
                     forgetCachedStream(currentVideoId);
                     if (!prepared && !retriedForce && wantPlaying) {
                         retriedForce = true;
                         Log.i(TAG, "timing retry force sesudah player error");
                         playInternal(currentVideoId, currentTitle,
-                                currentArtist, currentCoverUrl, true);
+                                currentArtist, currentCoverUrl, true, null);
                         return true;
                     }
                     fail(gen, "Lagu gagal diputar. Periksa koneksi lalu coba lagi.");
@@ -511,6 +558,18 @@ public final class PlayerEngine {
         startTicker();
         downloadCover(coverUrl);
 
+        // 2a) File lokal: langsung setDataSource, tanpa jaringan.
+        if (localUri != null) {
+            try {
+                player.setDataSource(ctx, Uri.parse(localUri));
+                player.prepareAsync();
+            } catch (Exception e) {
+                Log.w(TAG, "setDataSource lokal", e);
+                fail(gen, "File unduhan tidak bisa dibuka (mungkin terhapus).");
+            }
+            return;
+        }
+
         // 2) Resolve stream di background lewat core Rust.
         JSONObject payload = new JSONObject();
         try {
@@ -522,7 +581,13 @@ public final class PlayerEngine {
         } catch (Exception ignored) {
         }
         putVisitorSeed(payload);
-        Core.callAsync("stream", payload, new Core.Callback() {
+        // PO token dulu (warm di background; timeout -> lanjut tanpa
+        // token, proxy tetap fallback di core).
+        PoTokenManager.get(ctx).request(videoId, new PoTokenManager.Callback() {
+            @Override public void onResult(JSONObject pot, String error) {
+                if (gen != generation) return;
+                putPo(payload, pot, error);
+                Core.callAsync("stream", payload, new Core.Callback() {
             @Override
             public void onOk(JSONObject data) {
                 if (gen != generation || player == null) {
@@ -568,7 +633,7 @@ public final class PlayerEngine {
                     forgetCachedStream(videoId);
                     if (!retriedForce && wantPlaying) {
                         retriedForce = true;
-                        playInternal(videoId, title, artist, coverUrl, true);
+                        playInternal(videoId, title, artist, coverUrl, true, null);
                     } else {
                         fail(gen, "Lagu gagal diputar. Periksa koneksi lalu coba lagi.");
                     }
@@ -580,7 +645,21 @@ public final class PlayerEngine {
                 if (gen != generation) {
                     return;
                 }
+                // Resolve gagal (mis. probe semua client ditolak):
+                // retry sekali dengan force + visitorData segar
+                // sebelum menyerah ke user.
+                if (!retriedForce && wantPlaying) {
+                    retriedForce = true;
+                    Log.i(TAG, "timing retry force sesudah resolve error: "
+                            + message);
+                    ctx.getSharedPreferences("azusa", Context.MODE_PRIVATE)
+                            .edit().remove("visitor").apply();
+                    playInternal(videoId, title, artist, coverUrl, true, null);
+                    return;
+                }
                 fail(gen, friendlyError(message));
+            }
+                });
             }
         });
 
@@ -645,7 +724,10 @@ public final class PlayerEngine {
         }
         if (player == null) {
             // Setelah stop/error: resolve ulang lagu terakhir.
-            if (currentVideoId != null) {
+            if (currentLocalUri != null) {
+                playLocal(currentLocalUri, currentVideoId, currentTitle,
+                        currentArtist, currentCoverUrl);
+            } else if (currentVideoId != null) {
                 play(currentVideoId, currentTitle, currentArtist, currentCoverUrl);
             }
             return;

@@ -85,7 +85,7 @@ public final class I18n {
         p("change_name", "Ubah nama", "Change name");
         p("save_name", "Simpan nama", "Save name");
         p("clear_history", "Hapus riwayat putar", "Clear play history");
-        p("version", "Versi 1.0.10", "Version 1.0.10");
+        p("version", "Versi 1.0.11", "Version 1.0.11");
         p("login_title", "Masuk ke Azusa", "Log in to Azusa");
         p("login_sub", "Playlist, lagu favorit, dan rekomendasi personalmu tersimpan di akun Azusa.",
                 "Your playlists, favorite songs, and personal recommendations are saved in your Azusa account.");
@@ -122,7 +122,17 @@ public final class I18n {
         p("saved_toast", "Disimpan ke library", "Saved to library");
         p("removed_toast", "Dihapus dari library", "Removed from library");
         p("downloading", "Mengunduh…", "Downloading…");
-        p("download_done", "Unduhan selesai, cek folder Downloads.", "Download finished, check your Downloads folder.");
+        p("download_done", "Unduhan dimulai, cek Library > Unduhan.", "Download started, check Library > Downloads.");
+        p("downloads", "Unduhan", "Downloads");
+        p("downloaded_songs", "Lagu unduhan", "Downloaded songs");
+        p("empty_downloads_title", "Belum ada lagu unduhan", "No downloaded songs yet");
+        p("empty_downloads_sub", "Lagu yang kamu unduh akan muncul di sini dan bisa diputar tanpa internet.", "Songs you download will appear here and play offline.");
+        p("download_fallback", "Converter gagal, mengunduh audio langsung…", "Converter failed, downloading audio directly…");
+        p("download_failed", "Unduh gagal", "Download failed");
+        p("delete_download", "Hapus unduhan", "Delete download");
+        p("download_deleted", "Unduhan dihapus", "Download deleted");
+        p("downloading_file", "Sedang diunduh…", "Downloading…");
+        p("download_missing", "File tidak ditemukan", "File not found");
         p("importing", "Mencocokkan lagu…", "Matching songs…");
         p("import_hint", "Tempel link playlist/album publik YouTube Music, YouTube, atau Spotify.",
                 "Paste a public YouTube Music, YouTube, or Spotify playlist/album link.");

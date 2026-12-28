@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title></title><script>
+// Jembatan BotGuard Azusa: menjalankan VM interpreter dari YouTube
+// di WebView tersembunyi (bukan UI), lalu mint PO token.
+// Protokol mengikuti riset publik BgUtils/NewPipe; kode ditulis
+// sendiri untuk Azusa.
+window.__azusaSignal = [];
+window.__azusaIntegrity = null;
+function azusaRunBotGuard(challenge) {
+  try {
+    var script = challenge.interpreterJavascript &&
+      challenge.interpreterJavascript.privateDoNotAccessOrElseSafeScriptWrappedValue;
+    if (!script) throw new Error('interpreter-kosong');
+    new Function(script)();
+    var vm = window[challenge.globalName];
+    if (!vm || !vm.a) throw new Error('vm-tidak-ada');
+    var fns = null;
+    vm.a(challenge.program, function (asyncSnapshot, shutdown, passEvent, checkCamera) {
+      fns = { asyncSnapshot: asyncSnapshot };
+    }, true, undefined, function () {}, [[], []]);
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries++;
+      if (fns && fns.asyncSnapshot) {
+        clearInterval(timer);
+        fns.asyncSnapshot(function (response) {
+          AzusaPo.onBotGuardResponse(String(response));
+        }, [undefined, undefined, window.__azusaSignal, undefined]);
+      } else if (tries > 10000) {
+        clearInterval(timer);
+        AzusaPo.onError('vm-timeout');
+      }
+    }, 1);
+  } catch (e) {
+    AzusaPo.onError('vm-' + (e && e.message ? e.message : e));
+  }
+}
+function azusaMint(requestId, identifierBytes) {
+  try {
+    var getMinter = window.__azusaSignal[0];
+    if (!getMinter) throw new Error('minter-tidak-ada');
+    var mint = getMinter(window.__azusaIntegrity);
+    if (!(mint instanceof Function)) throw new Error('minter-bukan-fungsi');
+    var result = mint(new Uint8Array(identifierBytes));
+    if (!result || !(result instanceof Uint8Array)) throw new Error('hasil-mint-invalid');
+    var parts = [];
+    for (var i = 0; i < result.length; i++) parts.push(result[i]);
+    AzusaPo.onMintResult(requestId, parts.join(','));
+  } catch (e) {
+    AzusaPo.onMintError(requestId, String(e && e.message ? e.message : e));
+  }
+}
+</script></head><body></body></html>

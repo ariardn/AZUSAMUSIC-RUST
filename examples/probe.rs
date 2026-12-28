@@ -47,12 +47,31 @@ fn main() {
                 let url = r["url"].as_str().unwrap_or("");
                 let host = url.split('/').nth(2).unwrap_or("?");
                 println!("download_url valid: https host={host} len={}", url.len());
+                if let Ok(out) = std::env::var("AZUSA_DL_URL_OUT") {
+                    std::fs::write(out, url).expect("tulis url");
+                }
                 return;
             }
             if r["failed"].as_bool() == Some(true) { panic!("converter gagal"); }
             std::thread::sleep(std::time::Duration::from_secs(3));
         }
         panic!("timeout polling converter");
+    }
+    // "streamurl <videoId> <outfile>": tulis {url,userAgent,mimeType}
+    // JSON ke outfile untuk uji unduh fallback stream langsung.
+    if args.first().map(|a| a.as_str()) == Some("streamurl") {
+        let video_id = args.get(1).expect("videoId");
+        let out = args.get(2).expect("outfile");
+        let stream = call("stream", &json!({ "videoId": video_id, "hq": true }))
+            .expect("stream");
+        let doc = json!({
+            "url": stream["url"], "userAgent": stream["userAgent"],
+            "mimeType": stream["mimeType"], "itag": stream["itag"],
+        });
+        std::fs::write(out, doc.to_string()).expect("tulis stream json");
+        println!("streamurl: itag={} mime={:?}", stream["itag"],
+            stream["mimeType"].as_str().unwrap_or("?"));
+        return;
     }
     if let Some(video_id) = args.first() {
         print_stream(video_id);
@@ -115,7 +134,7 @@ fn print_stream(video_id: &str) {
         .and_then(|rest| rest.split('/').next())
         .unwrap_or("?");
     println!(
-        "stream: client={} itag={} mime={} bitrate={} durasi={}s host={} cached={} resolveMs={} probeMs={}",
+        "stream: client={} itag={} mime={} bitrate={} durasi={}s host={} cached={} tier={} resolveMs={} probeMs={}",
         stream["client"].as_str().unwrap_or("?"),
         stream["itag"],
         stream["mimeType"].as_str().unwrap_or("?"),
@@ -123,6 +142,7 @@ fn print_stream(video_id: &str) {
         stream["durationSeconds"],
         host,
         stream["cached"],
+        stream["probeTier"].as_str().unwrap_or("-"),
         stream["_timing"]["resolveMs"],
         stream["_timing"]["probeMs"]
     );

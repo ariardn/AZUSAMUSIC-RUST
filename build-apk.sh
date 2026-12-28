@@ -15,8 +15,8 @@ BT="$SDK/build-tools/${BUILD_TOOLS_VERSION:-35.0.0}"
 ANDROID_JAR="$SDK/platforms/android-${ANDROID_PLATFORM:-35}/android.jar"
 BUILD="build-apk"
 SO="target/aarch64-linux-android/release/libazusa_core.so"
-VERSION_CODE="${VERSION_CODE:-11}"
-VERSION_NAME="${VERSION_NAME:-1.0.10}"
+VERSION_CODE="${VERSION_CODE:-12}"
+VERSION_NAME="${VERSION_NAME:-1.0.11}"
 APK_OUT="${APK_OUT:-dist/azusa-music-rust-v$VERSION_NAME.apk}"
 KEYSTORE="${AZUSA_KEYSTORE:-debug.keystore}"
 KEY_ALIAS="${AZUSA_KEY_ALIAS:-azusa-debug}"
@@ -52,6 +52,8 @@ for w in 400 500 600 700 800 900; do
     base64 -d "android/font/figtree-$w.ttf.b64" > "$BUILD/assets/font/figtree-$w.ttf"
 done
 cp android/font/OFL.txt "$BUILD/assets/font/OFL.txt"
+# Asset WebView BotGuard tersembunyi (PO token).
+cp android/assets/po_token.html "$BUILD/assets/po_token.html"
 "$BT/aapt2" compile --dir android/res -o "$BUILD/compiled/res.zip"
 # -0 arsc: resources.arsc wajib Stored (tidak terkompresi) untuk targetSdk >= 30.
 "$BT/aapt2" link -0 arsc \
